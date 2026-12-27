@@ -1,4 +1,4 @@
-{
+﻿{
   "app": {
     "name": "የሃ ራይድ እና ዴሊቨሪ",
     "subtitle": "ማእከል ምሕደራ ትራንስፖርትን ሎጂስቲክስን ትግራይ",
@@ -37,7 +37,6 @@
     "language": "ቋንቋ"
   },
   "nav": {
-    "superAdmin": "ሓፈሻዊ ምሕደራ",
     "companies": "ትካላት",
     "dashboard": "ዳሽቦርድ ትካል",
     "dispatch": "ማእከል ምውፋር ጉዕዞ",
@@ -120,22 +119,6 @@
     "open": "ክፉት",
     "resolved": "ተፈቲሑ",
     "closed": "ዝተዓጽወ"
-  },
-  "superAdmin": {
-    "title": "ሓፈሻዊ ቁጽጽር መድረኽ",
-    "totalCompanies": "ዝተመዝገባ ትካላት",
-    "activeCompanies": "ንጡፋት ትካላት",
-    "suspendedCompanies": "ዝተኣገዳ ትካላት",
-    "totalDrivers": "ጠቕላላ መራሕቲ",
-    "totalPassengers": "ጠቕላላ ተጓዓዝቲ",
-    "totalRides": "ጠቕላላ ጉዕዞታት",
-    "platformRevenue": "ኣታዊ መድረኽ",
-    "registerCompany": "ሓዳስ ትካል መዝግብ",
-    "editCompany": "ትካል ኣርም",
-    "companyPerformance": "ኣፈጻጽማ ትካላትን ምዝገባን",
-    "systemHealth": "ጥዕና ስርዓትን ኣገልግሎታትን",
-    "plan": "መደብ ኣገልግሎት",
-    "modules": "ንጡፋት ክፍልታት"
   },
   "admin": {
     "title": "ሓፈሻዊ ትዕዝብቲ ስራሕ",

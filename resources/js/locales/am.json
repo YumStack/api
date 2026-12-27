@@ -1,4 +1,4 @@
-{
+﻿{
   "app": {
     "name": "የሃ ራይድ እና ዴሊቨሪ",
     "subtitle": "የድርጅት ትራንስፖርት እና ሎጂስቲክስ ማስተዳደሪያ",
@@ -37,7 +37,6 @@
     "language": "ቋንቋ"
   },
   "nav": {
-    "superAdmin": "የመድረክ አጠቃላይ እይታ",
     "companies": "ኩባንያዎች",
     "dashboard": "የኩባንያ ዳሽቦርድ",
     "dispatch": "የጉዞ ማሰማሪያ ማዕከል",
@@ -120,22 +119,6 @@
     "open": "ክፍት",
     "resolved": "ተፈትቷል",
     "closed": "ተዘግቷል"
-  },
-  "superAdmin": {
-    "title": "የመድረክ አጠቃላይ ቁጥጥር",
-    "totalCompanies": "የተመዘገቡ ኩባንያዎች",
-    "activeCompanies": "ንቁ ኩባንያዎች",
-    "suspendedCompanies": "የታገዱ ኩባንያዎች",
-    "totalDrivers": "ጠቅላላ አሽከርካሪዎች",
-    "totalPassengers": "ጠቅላላ ተሳፋሪዎች",
-    "totalRides": "ጠቅላላ ጉዞዎች",
-    "platformRevenue": "የመድረክ ገቢ",
-    "registerCompany": "አዲስ ኩባንያ መዝግብ",
-    "editCompany": "ኩባንያ አርትዕ",
-    "companyPerformance": "የኩባንያዎች አፈጻጸም እና ምዝገባ",
-    "systemHealth": "የስርዓት ጤና እና አገልግሎቶች",
-    "plan": "የአገልግሎት እቅድ",
-    "modules": "ንቁ ክፍሎች"
   },
   "admin": {
     "title": "የኩባንያ ኦፕሬሽን እይታ",

@@ -63,7 +63,6 @@ const mockCompanies = [
   }
 ];
 const ALL_MODULES = [
-  "super_admin_dashboard",
   "companies",
   "company_dashboard",
   "drivers",
@@ -97,7 +96,7 @@ const mockRoles = [
     name: "Super Admin",
     description: "Platform-wide governance across all white-label tenant companies.",
     isSystem: true,
-    defaultRoute: "/super-admin",
+    defaultRoute: "/admin",
     permissions: fullPerms()
   },
   {
@@ -108,7 +107,6 @@ const mockRoles = [
     defaultRoute: "/admin",
     permissions: {
       ...fullPerms(),
-      super_admin_dashboard: [],
       companies: []
     }
   },
@@ -120,7 +118,6 @@ const mockRoles = [
     defaultRoute: "/admin",
     permissions: {
       ...fullPerms(),
-      super_admin_dashboard: [],
       companies: []
     }
   },

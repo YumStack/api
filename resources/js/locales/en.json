@@ -1,4 +1,4 @@
-{
+﻿{
   "app": {
     "name": "Yeha Ride & Delivery",
     "subtitle": "Enterprise Fleet & Mobility Platform",
@@ -37,7 +37,6 @@
     "language": "Language"
   },
   "nav": {
-    "superAdmin": "Platform Overview",
     "companies": "Companies",
     "dashboard": "Company Dashboard",
     "dispatch": "Dispatch Center",
@@ -121,22 +120,6 @@
     "open": "Open",
     "resolved": "Resolved",
     "closed": "Closed"
-  },
-  "superAdmin": {
-    "title": "Platform Command",
-    "totalCompanies": "Registered Companies",
-    "activeCompanies": "Active Tenants",
-    "suspendedCompanies": "Suspended Tenants",
-    "totalDrivers": "Platform Drivers",
-    "totalPassengers": "Platform Passengers",
-    "totalRides": "Total Platform Rides",
-    "platformRevenue": "Platform Revenue",
-    "registerCompany": "Register Company",
-    "editCompany": "Edit Company",
-    "companyPerformance": "Tenant Performance & Subscriptions",
-    "systemHealth": "Platform Services & Health",
-    "plan": "Plan",
-    "modules": "Enabled Modules"
   },
   "admin": {
     "title": "Operations Overview",

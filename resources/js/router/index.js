@@ -5,7 +5,7 @@ const routes = [
   { path: '/login', name: 'login', component: () => import('@/modules/auth/pages/LoginView.vue'), meta: { layout: 'auth' } },
   { path: '/unauthorized', name: 'unauthorized', component: () => import('@/modules/auth/pages/UnauthorizedView.vue'), meta: { layout: 'auth' } },
   { path: '/admin', name: 'admin', component: () => import('@/modules/dashboard/pages/AdminDashboard.vue'), meta: { layout: 'dashboard', module: 'company_dashboard' } },
-  { path: '/super-admin', name: 'super-admin', component: () => import('@/modules/super-admin/pages/SuperAdminDashboard.vue'), meta: { layout: 'dashboard', module: 'super_admin_dashboard' } },
+  { path: '/super-admin', redirect: '/admin' },
   { path: '/call-center', name: 'call-center', component: () => import('@/modules/call-center/pages/CallCenterView.vue'), meta: { layout: 'dashboard', module: 'call_center' } },
   { path: '/sos-alerts', name: 'sos-alerts', component: () => import('@/modules/sos/pages/SosAlertsView.vue'), meta: { layout: 'dashboard', module: 'dispatch' } },
   { path: '/drivers', name: 'drivers', component: () => import('@/modules/drivers/pages/DriversView.vue'), meta: { layout: 'dashboard', module: 'drivers' } },

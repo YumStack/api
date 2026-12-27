@@ -44,7 +44,6 @@ const mobileMenuOpen = ref(false);
 const mainScrollRef = ref(null);
 
 const allNavItems = [
-  { to: '/super-admin', labelKey: 'nav.superAdmin', module: 'super_admin_dashboard', icon: ShieldCheck },
   { to: '/admin', labelKey: 'nav.dashboard', module: 'company_dashboard', icon: LayoutDashboard },
   { to: '/call-center', labelKey: 'nav.callCenter', module: 'call_center', icon: Phone },
   { to: '/drivers', labelKey: 'nav.drivers', module: 'drivers', icon: Car },
