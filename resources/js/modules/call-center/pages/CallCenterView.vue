@@ -373,7 +373,7 @@ function dispatchDriverState(driver) {
     if (remaining <= 0) {
       return { status: 'EXPIRED', label: 'Expired', remaining: 0, offer };
     }
-    return { status: 'REQUEST_SENT', label: Sent s, remaining, offer };
+    return { status: 'REQUEST_SENT', label: `Sent ${remaining}s`, remaining, offer };
   }
   if (status === 'EXPIRED') return { status: 'EXPIRED', label: 'Expired', remaining: 0, offer };
   if (status === 'CANCELLED') return { status: 'CANCELLED', label: 'Cancelled', remaining: 0, offer };
@@ -1561,6 +1561,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
+        <div class="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-12">
           <div class="min-h-0 overflow-y-auto border-b border-neutral-200 p-4 sm:p-5 lg:col-span-8 lg:border-b-0 lg:border-r dark:border-neutral-800">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">Search radius:</span>
