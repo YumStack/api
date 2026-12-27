@@ -67,6 +67,7 @@ Route::prefix('v1')->group(function () {
         Route::get('availability', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'show']);
         Route::post('availability', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'update']);
         Route::post('availability/heartbeat', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'heartbeat']);
+        Route::post('logout', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'logout']);
         Route::get('realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'config']);
         Route::post('realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
 

@@ -84,16 +84,25 @@ class YehaCacheService
     // ---- Driver state ----
 
     public function driverStatusKey(string $driverId): string { return $this->key("driver:{$driverId}:status"); }
+    public function driverPresenceKey(string $driverId): string { return $this->key("driver:{$driverId}:presence"); }
     public function driverLocationKey(string $driverId): string { return $this->key("driver:{$driverId}:location"); }
     public function driversOnlineKey(?string $companyId = null): string { return $this->key('drivers:online:'.($companyId ?: 'all')); }
+    public function driversOnlineZKey(?string $companyId = null): string { return $this->key('drivers:online:z:'.($companyId ?: 'all')); }
     public function dashboardStatsKey(?string $companyId = null): string { return $this->key('dashboard:stats:'.($companyId ?: 'all')); }
     public function fareSettingsKey(?string $companyId, string $category): string { return $this->key('settings:fare:'.($companyId ?: 'default').':'.$category); }
+
+    public function presenceTtl(): int
+    {
+        return max(30, $this->ttl('driver_presence_ttl'));
+    }
 
     public function cacheDriverState(Driver $driver): void
     {
         $status = [
             'driver_id' => $driver->id,
             'availability' => $driver->availability,
+            'online_intent' => (bool) $driver->online_intent,
+            'version' => (int) ($driver->availability_version ?? 0),
             'connection_status' => $driver->connection_status,
             'active_trip_id' => $driver->active_trip_id,
             'last_heartbeat_at' => optional($driver->last_heartbeat_at)->toIso8601String(),
@@ -104,49 +113,140 @@ class YehaCacheService
         ];
         $this->put($this->driverStatusKey($driver->id), $status, $this->ttl('driver_status_ttl'));
 
+        $eligibleOnline = $this->isEligibleOnline($driver);
+        if ($eligibleOnline) {
+            // Atomic SETEX on Redis (Laravel's Cache::put uses SETEX/EXPIRE).
+            // TTL is ~150s and is refreshed only by confirmed online / heartbeat.
+            $this->put($this->driverPresenceKey($driver->id), [
+                'driver_id' => $driver->id,
+                'version' => (int) ($driver->availability_version ?? 0),
+                'availability' => 'online',
+                'expires_at' => now()->getTimestamp() + $this->presenceTtl(),
+                'updated_at' => now()->toIso8601String(),
+            ], $this->presenceTtl());
+        } else {
+            $this->forget($this->driverPresenceKey($driver->id));
+        }
+
         $location = is_array($driver->location) ? $driver->location : null;
-        if ($location && isset($location['lat'], $location['lng'])) {
+        if ($eligibleOnline && $location && isset($location['lat'], $location['lng'])) {
             $this->put($this->driverLocationKey($driver->id), [
                 'driver_id' => $driver->id,
                 'latitude' => (float) $location['lat'],
                 'longitude' => (float) $location['lng'],
                 'updated_at' => optional($driver->last_location_at)->toIso8601String() ?? now()->toIso8601String(),
             ], $this->ttl('driver_location_ttl'));
+        } else {
+            $this->forget($this->driverLocationKey($driver->id));
         }
 
         $this->syncOnlineSet($driver);
     }
 
+    private function isEligibleOnline(Driver $driver): bool
+    {
+        return $driver->availability === 'online'
+            && (bool) ($driver->online_intent ?? false)
+            && $driver->connection_status === 'connected'
+            && empty($driver->active_trip_id);
+    }
+
+    /**
+     * Dispatch gate: drivers using the versioned coordinator protocol must have
+     * an unexpired Redis presence at or above their canonical DB version.
+     * Legacy (version 0) rows keep the MySQL heartbeat freshness fallback so
+     * already-online drivers are not dropped mid-rollout.
+     */
+    public function presenceAllows(Driver $driver): bool
+    {
+        if (! $this->enabled()) return true;
+        if ((int) ($driver->availability_version ?? 0) <= 0) return true;
+
+        $presence = $this->get($this->driverPresenceKey($driver->id));
+        if (! is_array($presence)) return false;
+        if ((int) ($presence['version'] ?? -1) < (int) $driver->availability_version) return false;
+        if ((int) ($presence['expires_at'] ?? 0) <= now()->getTimestamp()) return false;
+
+        return ($presence['availability'] ?? '') === 'online';
+    }
+
     public function syncOnlineSet(Driver $driver): void
     {
         if (! $this->enabled()) return;
-        $key = $this->driversOnlineKey($driver->company_id);
-        $allKey = $this->driversOnlineKey(null);
         try {
             $store = $this->store();
-            $onlineIds = (array) $store->get($key, []);
-            $allIds = (array) $store->get($allKey, []);
-            $isOnline = ($driver->availability === 'online');
+            $isOnline = $this->isEligibleOnline($driver);
             $id = $driver->id;
-            if ($isOnline) {
-                if (!in_array($id, $onlineIds, true)) $onlineIds[] = $id;
-                if (!in_array($id, $allIds, true)) $allIds[] = $id;
-            } else {
-                $onlineIds = array_values(array_filter($onlineIds, fn($v) => $v !== $id));
-                $allIds = array_values(array_filter($allIds, fn($v) => $v !== $id));
+            $expiresAt = now()->getTimestamp() + $this->presenceTtl();
+            $ttl = max($this->presenceTtl(), $this->ttl('online_drivers_ttl'));
+
+            foreach ([$this->driversOnlineZKey($driver->company_id), $this->driversOnlineZKey(null)] as $zKey) {
+                if (method_exists($store, 'getRedis')) {
+                    // Redis sorted sets give atomic membership + expiry without
+                    // concurrent read-modify-write lost updates across drivers.
+                    $redis = $store->getRedis();
+                    $redis->zremrangebyscore($zKey, '-inf', (string) (now()->getTimestamp() - 1));
+                    if ($isOnline) {
+                        $redis->zadd($zKey, $expiresAt, $id);
+                    } else {
+                        $redis->zrem($zKey, $id);
+                    }
+                    $redis->expire($zKey, $ttl);
+                } else {
+                    // Non-Redis fallback (array/database cache in local/testing).
+                    $lock = $store->lock('lock:'.$zKey, 3);
+                    if ($lock) {
+                        if (! $lock->acquire()) continue;
+                    }
+                    try {
+                        $ids = (array) $store->get($zKey, []);
+                        $ids = array_values(array_filter($ids, fn ($v) => $v !== $id));
+                        if ($isOnline) $ids[] = $id;
+                        $store->put($zKey, $ids, now()->addSeconds($ttl));
+                    } finally {
+                        $lock?->release();
+                    }
+                }
             }
-            $ttl = $this->ttl('online_drivers_ttl');
-            $store->put($key, $onlineIds, now()->addSeconds($ttl));
-            $store->put($allKey, $allIds, now()->addSeconds($ttl));
+
+            // Legacy flat sets kept for any existing dashboard reader.
+            $legacyKeys = [$this->driversOnlineKey($driver->company_id), $this->driversOnlineKey(null)];
+            foreach ($legacyKeys as $key) {
+                $lock = $store->lock('lock:'.$key, 3);
+                if ($lock && ! $lock->acquire()) continue;
+                try {
+                    $onlineIds = (array) $store->get($key, []);
+                    $onlineIds = array_values(array_filter($onlineIds, fn ($v) => $v !== $id));
+                    if ($isOnline) $onlineIds[] = $id;
+                    $store->put($key, $onlineIds, now()->addSeconds($this->ttl('online_drivers_ttl')));
+                } finally {
+                    $lock?->release();
+                }
+            }
         } catch (\Throwable $e) {
-            // non-fatal
+            // Cache is advisory; MySQL remains the durable source of truth.
         }
     }
 
     public function forgetDriverState(string $driverId, ?string $companyId = null): void
     {
         $this->forget($this->driverStatusKey($driverId));
+        $this->forget($this->driverPresenceKey($driverId));
         $this->forget($this->driverLocationKey($driverId));
+
+        try {
+            $store = $this->store();
+            foreach ([$this->driversOnlineZKey($companyId), $this->driversOnlineZKey(null)] as $zKey) {
+                if (method_exists($store, 'getRedis')) {
+                    $store->getRedis()->zrem($zKey, $driverId);
+                } else {
+                    $ids = (array) $store->get($zKey, []);
+                    $store->put($zKey, array_values(array_filter($ids, fn ($v) => $v !== $driverId)), now()->addSeconds($this->presenceTtl()));
+                }
+            }
+        } catch (\Throwable $e) {
+            // non-fatal
+        }
     }
 
     public function invalidateDashboardStats(?string $companyId = null): void

@@ -10,6 +10,7 @@ use App\Models\RideDispatchOffer;
 use App\Services\AblyService;
 use App\Services\FcmService;
 use App\Services\WalletService;
+use App\Services\YehaCacheService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -39,7 +40,7 @@ class DispatchController extends Controller
         $radius = isset($data['radius_km']) ? (float) $data['radius_km'] : null;
 
         $tenantId = $this->tenantId($request);
-        $onlineDrivers = $this->onlineAvailableDriversQuery($tenantId)->get();
+        $onlineDrivers = $this->eligibleOnlineDrivers($tenantId);
         $walletSettings = app(WalletService::class)->settingsFor($tenantId);
         $walletEnabled = (bool) ($walletSettings->wallet_enabled ?? false);
         $minWalletBalance = (float) ($walletSettings->minimum_trip_wallet_balance ?? 0);
@@ -153,7 +154,7 @@ class DispatchController extends Controller
             $radius = isset($data['radius_km']) ? (float) $data['radius_km'] : null;
 
             $drivers = $this->eligibleDriversByWallet(
-                $this->onlineAvailableDriversQuery($lockedRide->company_id)->get(),
+                $this->eligibleOnlineDrivers($lockedRide->company_id),
                 $lockedRide->company_id
             )->filter(function (Driver $driver) use ($pickupLat, $pickupLng, $radius) {
                 $lat = (float) ($driver->lat ?? ($driver->location['lat'] ?? 0));
@@ -207,7 +208,10 @@ class DispatchController extends Controller
                         'sent_at' => $now,
                         'responded_at' => null,
                         'expires_at' => $expiresAt,
-                        'meta' => ['distance_km' => round((float) $driver->getAttribute('_distance_km'), 2)],
+                        'meta' => [
+                            'distance_km' => round((float) $driver->getAttribute('_distance_km'), 2),
+                            'timeout_seconds' => $expirySeconds,
+                        ],
                     ]
                 );
                 $created[] = ['offer' => $offer, 'driver' => $driver];
@@ -477,6 +481,7 @@ class DispatchController extends Controller
                 'status' => $offer->status,
                 'sentAt' => optional($offer->sent_at)->toISOString(),
                 'expiresAt' => optional($offer->expires_at)->toISOString(),
+                'timeoutSeconds' => $this->offerTimeoutSeconds($offer),
                 'distanceToPickupKm' => $meta['distance_km'] ?? null,
                 'ride' => $ride->toApiArray(),
             ];
@@ -856,7 +861,24 @@ class DispatchController extends Controller
                 'sentAt' => optional($o->sent_at)->toISOString(),
                 'respondedAt' => optional($o->responded_at)->toISOString(),
                 'expiresAt' => optional($o->expires_at)->toISOString(),
+                'timeoutSeconds' => $this->offerTimeoutSeconds($o),
             ])->values();
+    }
+
+    /** Authoritative offer window (seconds) for polling clients. */
+    private function offerTimeoutSeconds(RideDispatchOffer $offer): int
+    {
+        $meta = is_array($offer->meta) ? $offer->meta : [];
+        if (isset($meta['timeout_seconds']) && (int) $meta['timeout_seconds'] > 0) {
+            return max(5, min(300, (int) $meta['timeout_seconds']));
+        }
+        if ($offer->sent_at && $offer->expires_at) {
+            $window = (int) round($offer->sent_at->diffInSeconds($offer->expires_at, false));
+            if ($window > 0) {
+                return max(5, min(300, $window));
+            }
+        }
+        return max(5, min(300, (int) config('services.dispatch.offer_expiry_seconds', 40)));
     }
 
     private function rideOfferPayload(Ride $ride, $driver, RideDispatchOffer $offer, ?int $timeoutSeconds = null): array
@@ -989,6 +1011,21 @@ class DispatchController extends Controller
             return max(1, min($max, (int) $requested));
         }
         return $default;
+    }
+
+    /**
+     * Dispatch gate: DB eligibility plus unexpired Redis presence for drivers
+     * using the versioned coordinator protocol (legacy version 0 falls back to
+     * MySQL heartbeat freshness).
+     */
+    private function eligibleOnlineDrivers(?string $companyId): Collection
+    {
+        $cache = app(YehaCacheService::class);
+
+        return $this->onlineAvailableDriversQuery($companyId)
+            ->get()
+            ->filter(fn (Driver $driver) => $cache->presenceAllows($driver))
+            ->values();
     }
 
     /**
