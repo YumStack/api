@@ -1,4 +1,4 @@
-﻿<script setup>
+<script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
@@ -70,6 +70,7 @@ const lastBooking = ref(null);
 
 // Smart dispatch dialog state
 const dispatchDialogOpen = ref(false);
+const dispatchDialogClosing = ref(false);
 const dispatchRide = ref(null);
 const dispatchDrivers = ref([]);
 const dispatchCounts = ref({ '500m': 0, '1km': 0, '3km': 0, '5km': 0, all: 0 });
@@ -81,9 +82,29 @@ const dispatchAccepted = ref(null);
 const dispatchStatusValue = ref('');
 const acceptedDialogCountdown = ref(10);
 const acceptedDialogKeepOpen = ref(false);
+
+const DISPATCH_SESSION_SECONDS = 180;
+const dispatchSessionRemaining = ref(DISPATCH_SESSION_SECONDS);
+const dispatchSessionExpired = ref(false);
+const dispatchSessionWarning = computed(() => dispatchSessionRemaining.value <= 30 && dispatchSessionRemaining.value > 0);
+const dispatchSessionProgressPercent = computed(() =>
+  Math.max(0, Math.min(100, (dispatchSessionRemaining.value / DISPATCH_SESSION_SECONDS) * 100))
+);
+const dispatchSessionLabel = computed(() => {
+  const total = Math.max(0, dispatchSessionRemaining.value);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+});
+
 let acceptedDialogTimer = null;
 let dispatchPollTimer = null;
 let dispatchDriversTimer = null;
+let dispatchSessionTimer = null;
+let dispatchOfferTickTimer = null;
+
+const dispatchOffers = ref([]);
+const dispatchOfferNow = ref(Date.now());
 
 const dispatchEligibleDrivers = computed(() =>
   dispatchDrivers.value.filter((d) => d.canReceiveDispatch !== false && d.walletEligible !== false)
@@ -286,6 +307,94 @@ function resetForm(clearReceipt = false) {
   if (clearReceipt) lastBooking.value = null;
 }
 
+function stopDispatchOfferTick() {
+  if (dispatchOfferTickTimer) { clearInterval(dispatchOfferTickTimer); dispatchOfferTickTimer = null; }
+}
+
+function startDispatchOfferTick() {
+  if (dispatchOfferTickTimer) return;
+  dispatchOfferTickTimer = setInterval(() => {
+    dispatchOfferNow.value = Date.now();
+  }, 1000);
+}
+
+function normalizeOfferStatus(status) {
+  const s = String(status || '').toLowerCase();
+  if (s === 'accepted') return 'ACCEPTED';
+  if (s === 'pending') return 'REQUEST_SENT';
+  if (s === 'expired' || s === 'timeout') return 'EXPIRED';
+  if (s === 'cancelled' || s === 'rejected') return 'CANCELLED';
+  return 'AVAILABLE';
+}
+
+function latestOfferForDriver(driverId) {
+  const id = String(driverId ?? '');
+  if (!id) return null;
+  const offers = (dispatchOffers.value || []).filter((o) => String(o?.driverId ?? '') === id);
+  if (offers.length === 0) return null;
+  return offers.slice().sort((a, b) => {
+    const at = Date.parse(a?.sentAt || a?.createdAt || 0) || 0;
+    const bt = Date.parse(b?.sentAt || b?.createdAt || 0) || 0;
+    return bt - at;
+  })[0];
+}
+
+function offerRemainingSeconds(offer) {
+  if (!offer) return 0;
+  const expiresAt = Date.parse(offer.expiresAt || '');
+  if (Number.isFinite(expiresAt)) {
+    // Backend time determines expiration; this is display-only countdown.
+    return Math.max(0, Math.ceil((expiresAt - dispatchOfferNow.value) / 1000));
+  }
+  const sentAt = Date.parse(offer.sentAt || '');
+  const timeoutSeconds = Number(offer.timeoutSeconds || 60);
+  if (Number.isFinite(sentAt)) {
+    return Math.max(0, Math.ceil((sentAt + timeoutSeconds * 1000 - dispatchOfferNow.value) / 1000));
+  }
+  return 0;
+}
+
+function dispatchDriverState(driver) {
+  const rideStatus = String(dispatchStatusValue.value || '').toLowerCase();
+  const acceptedDriverId = String(dispatchRide.value?.driverId || dispatchRide.value?.driver?.id || '');
+  const driverId = String(driver?.id ?? '');
+
+  if (acceptedDriverId && driverId && acceptedDriverId === driverId) {
+    return { status: 'ACCEPTED', label: 'Accepted', remaining: 0, offer: latestOfferForDriver(driverId) };
+  }
+
+  const offer = latestOfferForDriver(driverId);
+  const status = normalizeOfferStatus(offer?.status);
+
+  if (status === 'REQUEST_SENT') {
+    const remaining = offerRemainingSeconds(offer);
+    // Backend expiry is authoritative; UI flips to EXPIRED when local countdown reaches 0
+    // and pollDispatchStatus() will reconcile with server state.
+    if (remaining <= 0) {
+      return { status: 'EXPIRED', label: 'Expired', remaining: 0, offer };
+    }
+    return { status: 'REQUEST_SENT', label: Sent s, remaining, offer };
+  }
+  if (status === 'EXPIRED') return { status: 'EXPIRED', label: 'Expired', remaining: 0, offer };
+  if (status === 'CANCELLED') return { status: 'CANCELLED', label: 'Cancelled', remaining: 0, offer };
+  if (status === 'ACCEPTED') return { status: 'ACCEPTED', label: 'Accepted', remaining: 0, offer };
+
+  // No active offer for this driver.
+  if (dispatchSessionExpired.value) return { status: 'EXPIRED', label: 'Session expired', remaining: 0, offer: null };
+  if (['cancelled', 'completed'].includes(rideStatus)) return { status: 'CANCELLED', label: 'Cancelled', remaining: 0, offer: null };
+  return { status: 'AVAILABLE', label: 'Available', remaining: 0, offer: null };
+}
+
+function canSendToDriver(driver) {
+  if (!driver || dispatchSending.value || dispatchAccepted.value) return false;
+  if (dispatchSessionExpired.value || dispatchSessionRemaining.value <= 0) return false;
+  if (['cancelled', 'completed', 'accepted', 'driver_assigned'].includes(String(dispatchStatusValue.value))) return false;
+  if (driver.walletEligible === false || driver.canReceiveDispatch === false) return false;
+  const state = dispatchDriverState(driver);
+  // Allow retries only for expired offers while session is active.
+  return state.status === 'AVAILABLE' || state.status === 'EXPIRED';
+}
+
 function radiusKmValue() {
   if (dispatchRadius.value === 'all') return null;
   return Number(dispatchRadius.value);
@@ -333,11 +442,60 @@ function stopDispatchPolling() {
   if (dispatchDriversTimer) { clearInterval(dispatchDriversTimer); dispatchDriversTimer = null; }
 }
 
+function stopDispatchSessionTimer() {
+  if (dispatchSessionTimer) { clearInterval(dispatchSessionTimer); dispatchSessionTimer = null; }
+}
+
+async function handleDispatchSessionExpired() {
+  if (dispatchSessionExpired.value) return;
+  dispatchSessionExpired.value = true;
+  dispatchSessionRemaining.value = 0;
+  stopDispatchSessionTimer();
+  stopDispatchPolling();
+
+  const rideId = dispatchRide.value?.id;
+  if (rideId && !dispatchAccepted.value && !['accepted', 'driver_assigned', 'completed', 'cancelled'].includes(String(dispatchStatusValue.value))) {
+    dispatchError.value = 'Dispatch session expired (180s). Pending driver offers were invalidated.';
+    try {
+      const res = await callCenterService.expireDispatchSession(rideId);
+      if (Array.isArray(res?.offers)) dispatchOffers.value = res.offers;
+    } catch (err) {
+      console.warn('Failed to expire dispatch session:', err);
+    }
+  }
+
+  // Smooth close animation, then close the modal.
+  dispatchDialogClosing.value = true;
+  setTimeout(() => {
+    closeDispatchDialog(true);
+  }, 320);
+}
+
+function startDispatchSession() {
+  stopDispatchSessionTimer();
+  dispatchSessionExpired.value = false;
+  dispatchSessionRemaining.value = DISPATCH_SESSION_SECONDS;
+  dispatchDialogClosing.value = false;
+
+  dispatchSessionTimer = setInterval(() => {
+    if (!dispatchDialogOpen.value || dispatchAccepted.value || dispatchSessionExpired.value) return;
+    if (['accepted', 'driver_assigned', 'completed', 'cancelled'].includes(String(dispatchStatusValue.value))) {
+      stopDispatchSessionTimer();
+      return;
+    }
+    dispatchSessionRemaining.value = Math.max(0, dispatchSessionRemaining.value - 1);
+    if (dispatchSessionRemaining.value <= 0) {
+      void handleDispatchSessionExpired();
+    }
+  }, 1000);
+}
+
 async function pollDispatchStatus() {
   if (!dispatchRide.value?.id) return;
   try {
     const res = await callCenterService.dispatchStatus(dispatchRide.value.id);
     const ride = res?.data || res?.ride || null;
+    if (Array.isArray(res?.offers)) dispatchOffers.value = res.offers;
     if (ride) {
       dispatchRide.value = { ...dispatchRide.value, ...ride };
       dispatchStatusValue.value = ride.status || dispatchStatusValue.value;
@@ -352,9 +510,11 @@ async function pollDispatchStatus() {
           etaMin: known?.etaMin ?? null,
         };
         stopDispatchPolling();
+        stopDispatchSessionTimer();
         if (!acceptedDialogTimer) startAcceptedDialogCountdown();
       } else if (ride.status === 'cancelled' || ride.status === 'completed') {
         stopDispatchPolling();
+        stopDispatchSessionTimer();
       }
     }
   } catch (err) {
@@ -379,28 +539,45 @@ function startDispatchPolling() {
 async function openDispatchDialog(ride) {
   dispatchRide.value = ride;
   dispatchDialogOpen.value = true;
+  dispatchDialogClosing.value = false;
   dispatchAccepted.value = null;
   dispatchError.value = '';
+  dispatchOffers.value = [];
+  dispatchOfferNow.value = Date.now();
   dispatchStatusValue.value = ride?.status || 'pending';
   dispatchRadius.value = 'all';
   acceptedDialogKeepOpen.value = false;
   acceptedDialogCountdown.value = 10;
   stopAcceptedDialogTimer();
+  startDispatchSession(); // 180s max session; never reset by driver refresh.
+  startDispatchOfferTick();
   await loadNearbyDrivers();
+  await pollDispatchStatus();
+  // Restore correct state after refresh/reopen: don't keep an active session for terminal/accepted rides.
+  if (dispatchAccepted.value || ['accepted','driver_assigned','completed','cancelled'].includes(String(dispatchStatusValue.value))) {
+    stopDispatchSessionTimer();
+  }
   startDispatchPolling();
 }
 
 function closeDispatchDialog(force = false) {
-  if (!force && dispatchRide.value && !dispatchAccepted.value && !['cancelled','completed','accepted'].includes(dispatchStatusValue.value)) {
+  if (!force && dispatchRide.value && !dispatchAccepted.value && !['cancelled','completed','accepted'].includes(dispatchStatusValue.value) && !dispatchSessionExpired.value) {
     // keep dialog open during active search unless forced
   }
   dispatchDialogOpen.value = false;
+  dispatchDialogClosing.value = false;
   stopDispatchPolling();
   stopAcceptedDialogTimer();
+  stopDispatchSessionTimer();
+  stopDispatchOfferTick();
 }
 
 async function sendRequestToDriver(driver) {
   if (!dispatchRide.value?.id || !driver?.id || dispatchSending.value) return;
+  if (dispatchSessionExpired.value || dispatchSessionRemaining.value <= 0) {
+    dispatchError.value = 'Dispatch session expired. Reopen dispatch to send new requests.';
+    return;
+  }
   if (driver.walletEligible === false || driver.canReceiveDispatch === false) {
     dispatchError.value = driver.eligibilityReason === 'WALLET_INACTIVE'
       ? 'This driver wallet is inactive.'
@@ -410,12 +587,13 @@ async function sendRequestToDriver(driver) {
   dispatchSending.value = true;
   dispatchError.value = '';
   try {
-    await callCenterService.dispatchRide(dispatchRide.value.id, {
+    const res = await callCenterService.dispatchRide(dispatchRide.value.id, {
       driver_ids: [driver.id],
       radius_km: radiusKmValue(),
       all_eligible: false,
-      timeout_seconds: 40,
+      timeout_seconds: 60,
     });
+    if (Array.isArray(res?.offers)) dispatchOffers.value = res.offers;
     dispatchStatusValue.value = 'searching';
     toastStore?.success?.(`Request sent to ${driver.name || 'driver'}.`);
     await pollDispatchStatus();
@@ -428,15 +606,25 @@ async function sendRequestToDriver(driver) {
 
 async function sendRequestToAll() {
   if (!dispatchRide.value?.id || dispatchSending.value) return;
+  if (dispatchSessionExpired.value || dispatchSessionRemaining.value <= 0) {
+    dispatchError.value = 'Dispatch session expired. Reopen dispatch to send new requests.';
+    return;
+  }
+  const targetIds = dispatchDrivers.value.filter((d) => canSendToDriver(d)).map((d) => d.id);
+  if (targetIds.length === 0) {
+    dispatchError.value = 'No eligible drivers available to (re)send right now.';
+    return;
+  }
   dispatchSending.value = true;
   dispatchError.value = '';
   try {
-    await callCenterService.dispatchRide(dispatchRide.value.id, {
-      driver_ids: [],
+    const res = await callCenterService.dispatchRide(dispatchRide.value.id, {
+      driver_ids: targetIds,
       radius_km: radiusKmValue(),
-      all_eligible: true,
-      timeout_seconds: 40,
+      all_eligible: false,
+      timeout_seconds: 60,
     });
+    if (Array.isArray(res?.offers)) dispatchOffers.value = res.offers;
     dispatchStatusValue.value = 'searching';
     toastStore?.success?.('Request sent to all eligible nearby drivers.');
     await pollDispatchStatus();
@@ -455,6 +643,7 @@ async function cancelDispatchBooking() {
     await callCenterService.cancelDispatch(dispatchRide.value.id, 'Cancelled by operator');
     dispatchStatusValue.value = 'cancelled';
     stopDispatchPolling();
+    stopDispatchSessionTimer();
     toastStore?.success?.('Trip cancelled.');
     dispatchDialogOpen.value = false;
     await loadRecentRides();
@@ -827,6 +1016,8 @@ onBeforeUnmount(() => {
   clearInterval(pollTimer);
   stopDispatchPolling();
   stopAcceptedDialogTimer();
+  stopDispatchSessionTimer();
+  stopDispatchOfferTick();
   unsubPresence?.();
   unsubDispatch?.();
   document.removeEventListener('mousedown', onDocumentMouseDown);
@@ -1319,23 +1510,57 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Smart Dispatch Dialog -->
-    <div v-if="dispatchDialogOpen" class="fixed inset-0 z-[1200] flex items-center justify-center bg-neutral-950/55 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="Dispatch booking">
-      <div class="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-2xl dark:border-neutral-800 dark:bg-neutral-900">
-        <div class="flex items-start justify-between gap-3 border-b border-neutral-200 bg-gradient-to-r from-emerald-50 via-white to-amber-50 px-4 py-4 sm:px-6 dark:border-neutral-800 dark:from-emerald-500/10 dark:via-neutral-900 dark:to-amber-500/10">
-          <div>
-            <p class="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-700 dark:text-emerald-300">Smart Dispatch</p>
-            <h2 class="mt-1 font-display text-xl font-bold text-neutral-950 dark:text-white">Find Nearby Online Drivers</h2>
-            <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
-              Ride {{ dispatchRide?.reference || dispatchRide?.id || '' }} · {{ dispatchRide?.passengerName || '' }} · {{ dispatchRide?.pickup?.name || 'Pickup' }} → {{ dispatchRide?.destination?.name || 'Drop-off' }}
-            </p>
+    <div v-if="dispatchDialogOpen" class="fixed inset-0 z-[1200] flex items-center justify-center bg-neutral-950/55 p-3 sm:p-6" :class="dispatchDialogClosing ? 'animate-[dispatchFadeOut_.32s_ease-in_forwards]' : 'animate-[fadeIn_.2s_ease-out]'" role="dialog" aria-modal="true" aria-label="Dispatch booking">
+      <div class="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-2xl transition-all duration-300 dark:border-neutral-800 dark:bg-neutral-900" :class="dispatchDialogClosing ? 'translate-y-3 scale-[0.98] opacity-0' : 'translate-y-0 scale-100 opacity-100'">
+        <div class="border-b border-neutral-200 bg-gradient-to-r from-emerald-50 via-white to-amber-50 px-4 py-4 sm:px-6 dark:border-neutral-800 dark:from-emerald-500/10 dark:via-neutral-900 dark:to-amber-500/10">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-700 dark:text-emerald-300">Smart Dispatch</p>
+              <h2 class="mt-1 font-display text-xl font-bold text-neutral-950 dark:text-white">Find Nearby Online Drivers</h2>
+              <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+              Ride {{ dispatchRide?.reference || dispatchRide?.id || '' }} - {{ dispatchRide?.passengerName || '' }} - {{ dispatchRide?.pickup?.name || 'Pickup' }} -> {{ dispatchRide?.destination?.name || 'Drop-off' }}
+              </p>
+            </div>
+            <button type="button" class="rounded-lg border border-neutral-200 bg-white p-2 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200" @click="closeDispatchDialog(true)">
+              <X class="h-4 w-4" />
+            </button>
           </div>
-          <button type="button" class="rounded-lg border border-neutral-200 bg-white p-2 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200" @click="closeDispatchDialog(true)">
-            <X class="h-4 w-4" />
-          </button>
-        </div>
 
-        <div class="grid min-h-0 flex-1 gap-0 lg:grid-cols-12">
-          <!-- Left: drivers -->
+          <!-- Dispatch session countdown (180s max, not reset by driver refresh) -->
+          <div class="mt-3 rounded-xl border px-3 py-2.5"
+            :class="dispatchSessionExpired
+              ? 'border-red-200 bg-red-50 dark:border-red-500/30 dark:bg-red-500/10'
+              : (dispatchSessionWarning
+                ? 'border-amber-300 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10'
+                : 'border-neutral-200 bg-white/80 dark:border-neutral-700 dark:bg-neutral-900/60')">
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-[11px] font-semibold uppercase tracking-wide"
+                  :class="dispatchSessionExpired ? 'text-red-700 dark:text-red-300' : (dispatchSessionWarning ? 'text-amber-800 dark:text-amber-300' : 'text-neutral-600 dark:text-neutral-300')">
+                  Dispatch session
+                </p>
+                <p class="mt-0.5 text-xs"
+                  :class="dispatchSessionExpired ? 'text-red-700 dark:text-red-300' : (dispatchSessionWarning ? 'text-amber-800 dark:text-amber-300' : 'text-neutral-500 dark:text-neutral-400')">
+                  <span v-if="dispatchSessionExpired">Session expired. Pending offers invalidated.</span>
+                  <span v-else-if="dispatchSessionWarning">Expiring soon. Send or confirm a driver before timeout.</span>
+                  <span v-else>Auto-closes after 3 minutes. Refreshing drivers does not reset this timer.</span>
+                </p>
+              </div>
+              <div class="shrink-0 text-right">
+                <p class="font-mono text-lg font-bold tabular-nums"
+                  :class="dispatchSessionExpired ? 'text-red-700 dark:text-red-300' : (dispatchSessionWarning ? 'text-amber-700 dark:text-amber-300' : 'text-neutral-900 dark:text-white')">
+                  {{ dispatchSessionLabel }}
+                </p>
+                <p class="text-[10px] text-neutral-500 dark:text-neutral-400">/ 3:00</p>
+              </div>
+            </div>
+            <div class="mt-2 h-2 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+              <div class="h-full rounded-full transition-all duration-1000 ease-linear"
+                :class="dispatchSessionExpired ? 'bg-red-500' : (dispatchSessionWarning ? 'bg-amber-500' : 'bg-emerald-500')"
+                :style="{ width: dispatchSessionProgressPercent + '%' }"></div>
+            </div>
+          </div>
+        </div>
           <div class="min-h-0 overflow-y-auto border-b border-neutral-200 p-4 sm:p-5 lg:col-span-8 lg:border-b-0 lg:border-r dark:border-neutral-800">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">Search radius:</span>
@@ -1395,9 +1620,68 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </div>
-                <button type="button" class="inline-flex items-center justify-center rounded-lg bg-neutral-950 px-4 py-2.5 text-xs font-bold text-amber-400 hover:bg-neutral-800 disabled:opacity-50 dark:bg-amber-400 dark:text-neutral-950" :disabled="dispatchSending || !!dispatchAccepted || dispatchStatusValue==='cancelled' || driver.walletEligible === false || driver.canReceiveDispatch === false" @click="sendRequestToDriver(driver)">
-                  Send Request
-                </button>
+                <div class="flex min-w-[170px] flex-col items-stretch gap-2 sm:items-end">
+                  <span
+                    class="inline-flex items-center justify-center rounded-full px-2.5 py-1 text-[10px] font-bold"
+                    :class="{
+                      'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200': dispatchDriverState(driver).status === 'AVAILABLE',
+                      'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300': dispatchDriverState(driver).status === 'REQUEST_SENT',
+                      'bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300': dispatchDriverState(driver).status === 'EXPIRED',
+                      'bg-neutral-200 text-neutral-600 dark:bg-neutral-700 dark:text-neutral-300': dispatchDriverState(driver).status === 'CANCELLED',
+                      'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300': dispatchDriverState(driver).status === 'ACCEPTED',
+                    }"
+                  >
+                    <span v-if="dispatchDriverState(driver).status === 'ACCEPTED'" class="mr-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"></span>
+                    {{ dispatchDriverState(driver).label }}
+                  </span>
+
+                  <button
+                    v-if="dispatchDriverState(driver).status === 'AVAILABLE'"
+                    type="button"
+                    class="inline-flex items-center justify-center rounded-lg bg-neutral-950 px-4 py-2.5 text-xs font-bold text-amber-400 hover:bg-neutral-800 disabled:opacity-50 dark:bg-amber-400 dark:text-neutral-950"
+                    :disabled="!canSendToDriver(driver)"
+                    @click="sendRequestToDriver(driver)"
+                  >
+                    Send Request
+                  </button>
+
+                  <button
+                    v-else-if="dispatchDriverState(driver).status === 'REQUEST_SENT'"
+                    type="button"
+                    disabled
+                    class="inline-flex items-center justify-center rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-800 opacity-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+                  >
+                    <Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    Sent · {{ dispatchDriverState(driver).remaining }}s
+                  </button>
+
+                  <button
+                    v-else-if="dispatchDriverState(driver).status === 'EXPIRED'"
+                    type="button"
+                    class="inline-flex items-center justify-center rounded-lg bg-neutral-950 px-4 py-2.5 text-xs font-bold text-amber-400 hover:bg-neutral-800 disabled:opacity-50 dark:bg-amber-400 dark:text-neutral-950"
+                    :disabled="!canSendToDriver(driver)"
+                    @click="sendRequestToDriver(driver)"
+                  >
+                    Send Again
+                  </button>
+
+                  <button
+                    v-else-if="dispatchDriverState(driver).status === 'CANCELLED'"
+                    type="button"
+                    disabled
+                    class="inline-flex items-center justify-center rounded-lg border border-neutral-200 bg-neutral-100 px-4 py-2.5 text-xs font-bold text-neutral-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400"
+                  >
+                    Cancelled
+                  </button>
+
+                  <div
+                    v-else-if="dispatchDriverState(driver).status === 'ACCEPTED'"
+                    class="inline-flex items-center justify-center rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700 animate-[popIn_.35s_ease-out] dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                  >
+                    <CheckCircle2 class="mr-1.5 h-4 w-4" />
+                    Accepted
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1411,9 +1695,9 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="mt-4 space-y-2">
-              <button type="button" class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50" :disabled="dispatchSending || dispatchEligibleDrivers.length===0 || !!dispatchAccepted || dispatchStatusValue==='cancelled'" @click="sendRequestToAll">
+              <button type="button" class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50" :disabled="dispatchSending || dispatchDrivers.filter((d) => canSendToDriver(d)).length===0 || !!dispatchAccepted || dispatchStatusValue==='cancelled' || dispatchSessionExpired" @click="sendRequestToAll">
                 <Loader2 v-if="dispatchSending" class="h-4 w-4 animate-spin" />
-                Send Request to All ({{ dispatchEligibleDrivers.length }})
+                Send Request to All ({{ dispatchDrivers.filter((d) => canSendToDriver(d)).length }})
               </button>
               <button type="button" class="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700 hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300" :disabled="dispatchStatusValue==='cancelled' || dispatchStatusValue==='completed'" @click="cancelDispatchBooking">
                 Cancel Trip
@@ -1437,6 +1721,16 @@ onBeforeUnmount(() => {
                 <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Plate</span><span class="font-mono font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.plateNumber || '-' }}</span></div>
                 <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">ETA</span><span class="font-semibold text-neutral-950 dark:text-white">{{ dispatchAccepted.etaMin ? dispatchAccepted.etaMin + ' min' : 'Updating...' }}</span></div>
                 <div class="flex justify-between gap-3"><span class="text-neutral-500 dark:text-neutral-400">Status</span><span class="font-semibold text-emerald-700 dark:text-emerald-300">Accepted</span></div>
+                <div class="mt-3 rounded-lg border border-emerald-200 bg-white/70 p-2.5 dark:border-emerald-500/20 dark:bg-neutral-900/30">
+                  <p class="mb-2 text-[10px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Trip progress</p>
+                  <div class="flex items-center gap-1.5 text-[10px] font-semibold">
+                    <span class="rounded-full bg-emerald-600 px-2 py-1 text-white">Accepted</span>
+                    <span class="h-px flex-1 bg-emerald-300 dark:bg-emerald-500/30"></span>
+                    <span class="rounded-full bg-neutral-200 px-2 py-1 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">En route</span>
+                    <span class="h-px flex-1 bg-neutral-200 dark:bg-neutral-700"></span>
+                    <span class="rounded-full bg-neutral-200 px-2 py-1 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">Trip</span>
+                  </div>
+                </div>
               </div>
               <div class="flex items-center justify-between gap-3 border-t border-emerald-200 px-4 py-3 dark:border-emerald-500/20">
                 <p class="text-[11px] text-neutral-600 dark:text-neutral-300">
@@ -1464,7 +1758,7 @@ onBeforeUnmount(() => {
             </div>
 
             <p class="mt-4 text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
-              Live updates: nearby drivers refresh every 5s. Dispatch status refreshes every 3s. On acceptance, remaining pending offers are invalidated by the backend.
+              Live updates: nearby drivers refresh every 5s. Dispatch status refreshes every 3s. Driver request offers expire in 60s (backend time). The dispatch session closes after 3:00 and invalidates outstanding offers.
             </p>
           </div>
         </div>
@@ -1482,5 +1776,9 @@ onBeforeUnmount(() => {
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
+}
+@keyframes dispatchFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 </style>

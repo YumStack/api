@@ -139,6 +139,7 @@ Route::prefix('v1')->group(function () {
         Route::get('dispatch/nearby-drivers', [\App\Http\Controllers\Api\V1\DispatchController::class, 'nearbyDrivers']);
         Route::post('rides/{ride}/dispatch', [\App\Http\Controllers\Api\V1\DispatchController::class, 'dispatch']);
         Route::get('rides/{ride}/dispatch-status', [\App\Http\Controllers\Api\V1\DispatchController::class, 'dispatchStatus']);
+        Route::post('rides/{ride}/expire-dispatch-session', [\App\Http\Controllers\Api\V1\DispatchController::class, 'expireSession']);
         Route::post('rides/{ride}/cancel-dispatch', [\App\Http\Controllers\Api\V1\DispatchController::class, 'cancel']);
 
         Route::get('deliveries', [DeliveryController::class, 'index']);

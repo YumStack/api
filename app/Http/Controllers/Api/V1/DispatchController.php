@@ -288,7 +288,7 @@ class DispatchController extends Controller
      */
     public static function cancelUnansweredRides($query, Carbon $now): array
     {
-        $expirySeconds = max(5, (int) config('services.dispatch.offer_expiry_seconds', 40));
+        $expirySeconds = max(5, (int) config('services.dispatch.offer_expiry_seconds', 60));
         $cutoff = $now->copy()->subSeconds($expirySeconds);
         $cancelled = [];
 
@@ -360,6 +360,63 @@ class DispatchController extends Controller
             'reference' => $ride?->reference,
             'status' => 'cancelled',
             'timestamp' => $now->toISOString(),
+        ]);
+    }
+
+    public function expireSession(Request $request, string $rideId, AblyService $ably): JsonResponse
+    {
+        $now = now();
+        $driverIds = [];
+        $freshRide = null;
+
+        DB::transaction(function () use ($rideId, $now, &$driverIds, &$freshRide) {
+            $ride = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
+            if (in_array($ride->status, self::TERMINAL_RIDE_STATUSES, true) || $ride->driver_id) {
+                $freshRide = $ride;
+                return;
+            }
+
+            $driverIds = RideDispatchOffer::where('ride_id', $ride->id)
+                ->where('status', 'pending')
+                ->lockForUpdate()
+                ->pluck('driver_id')
+                ->all();
+
+            RideDispatchOffer::where('ride_id', $ride->id)
+                ->where('status', 'pending')
+                ->update(['status' => 'expired', 'responded_at' => $now, 'updated_at' => $now]);
+
+            $timeline = $ride->timeline ?? [];
+            $timeline[] = [
+                'status' => 'dispatch_session_expired',
+                'timestamp' => $now->toISOString(),
+                'actor' => 'Call Center',
+                'note' => 'Dispatch session expired (180s)',
+            ];
+            $ride->timeline = $timeline;
+            // Keep ride bookable/searchable state server-side; only outstanding offers are invalidated.
+            $ride->save();
+            $freshRide = $ride->fresh();
+        });
+
+        $freshRide = $freshRide ?: Ride::findOrFail($rideId);
+        foreach (array_unique($driverIds) as $driverId) {
+            $this->notifyUnavailable($ably, (string) $driverId, $freshRide->id, 'EXPIRED', $now);
+        }
+        if (!empty($driverIds)) {
+            $payload = [
+                'rideId' => $freshRide->id,
+                'status' => $freshRide->status,
+                'reason' => 'DISPATCH_SESSION_EXPIRED',
+                'timestamp' => $now->toISOString(),
+            ];
+            $this->publishDrivers($ably, 'dispatch.update', $payload);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'data' => $freshRide->toApiArray(),
+            'offers' => $this->offersForRide($rideId),
         ]);
     }
 
@@ -878,7 +935,7 @@ class DispatchController extends Controller
                 return max(5, min(300, $window));
             }
         }
-        return max(5, min(300, (int) config('services.dispatch.offer_expiry_seconds', 40)));
+        return max(5, min(300, (int) config('services.dispatch.offer_expiry_seconds', 60)));
     }
 
     private function rideOfferPayload(Ride $ride, $driver, RideDispatchOffer $offer, ?int $timeoutSeconds = null): array
@@ -994,7 +1051,7 @@ class DispatchController extends Controller
 
     private function offerExpirySeconds(Request $request): int
     {
-        $configured = (int) config('services.dispatch.offer_expiry_seconds', 40);
+        $configured = (int) config('services.dispatch.offer_expiry_seconds', 60);
         $requested = $request->input('timeout_seconds');
         if ($requested !== null) {
             return max(5, min(300, (int) $requested));
@@ -1120,3 +1177,4 @@ class DispatchController extends Controller
         }
     }
 }
+

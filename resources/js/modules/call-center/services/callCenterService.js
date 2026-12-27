@@ -196,6 +196,11 @@ export const callCenterService = {
     return data;
   },
 
+  async expireDispatchSession(rideId) {
+    const { data } = await httpClient.post(`/rides/${encodeURIComponent(rideId)}/expire-dispatch-session`);
+    return data;
+  },
+
   async cancelDispatch(rideId, reason = '') {
     const { data } = await httpClient.post(`/rides/${encodeURIComponent(rideId)}/cancel-dispatch`, { reason: reason || undefined });
     return data;
