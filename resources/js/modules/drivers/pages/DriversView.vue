@@ -1,4 +1,4 @@
-ï»¿<script setup>
+<script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Plus, Star, MapPin } from 'lucide-vue-next';
@@ -32,6 +32,7 @@ const approvalCategory = ref('economy');
 const rejectionReason = ref('');
 const correctionNote = ref('');
 const requestedDocs = ref([]);
+const deleteDialog = ref({ open: false, driver: null, loading: false });
 const docOptions = [
   { value: 'profileImage', label: 'Profile photo' },
   { value: 'nationalIdFrontImage', label: 'National ID front' },
@@ -457,16 +458,32 @@ async function saveEdit() {
   }
 }
 
-async function deleteDriver(driver) {
-  if (!driver || !confirm(`Delete ${driver.name}? This cannot be undone.`)) return;
+function requestDeleteDriver(driver) {
+  if (!driver) return;
+  deleteDialog.value = { open: true, driver, loading: false };
+}
+
+function closeDeleteDialog(force = false) {
+  if (deleteDialog.value.loading && !force) return;
+  deleteDialog.value = { open: false, driver: null, loading: false };
+}
+
+async function confirmDeleteDriver() {
+  const driver = deleteDialog.value.driver;
+  if (!driver || deleteDialog.value.loading) return;
+  deleteDialog.value.loading = true;
   try {
     await driverService.remove(driver.id);
     drivers.value = drivers.value.filter((d) => d.id !== driver.id);
-    selectedDriver.value = null;
-    editing.value = false;
+    if (selectedDriver.value?.id === driver.id) {
+      selectedDriver.value = null;
+      editing.value = false;
+    }
     toastStore.push({ title: 'Driver deleted', description: `${driver.name} was removed.`, variant: 'warning' });
+    closeDeleteDialog(true);
   } catch (e) {
-    toastStore.push({ title: 'Delete failed', description: e?.message || 'Please try again.', variant: 'error' });
+    deleteDialog.value.loading = false;
+    toastStore.push({ title: 'Delete failed', description: e?.response?.data?.message || e?.message || 'Please try again.', variant: 'error' });
   }
 }
 
@@ -635,7 +652,7 @@ onBeforeUnmount(() => {
     <SlideDrawer
       :open="Boolean(selectedDriver)"
       :title="selectedDriver?.name || ''"
-      :subtitle="selectedDriver ? `${selectedDriver.vehicleModel || ''} â€¢ ${selectedDriver.plateNumber || ''}` : ''"
+      :subtitle="selectedDriver ? `${selectedDriver.vehicleModel || ''} • ${selectedDriver.plateNumber || ''}` : ''"
       @close="selectedDriver = null; editing = false"
     >
       <div v-if="selectedDriver" class="space-y-5 text-sm">
@@ -661,7 +678,7 @@ onBeforeUnmount(() => {
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Vehicle type</div><div class="mt-1 font-semibold">{{ selectedDriver.vehicleType || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">License No.</div><div class="mt-1 font-semibold">{{ selectedDriver.drivingLicenseNumber || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Service Types</div><div class="mt-1 font-semibold">{{ (selectedDriver.serviceTypes || []).join(', ') || '-' }}</div></div>
-          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Approved ride category</div><div class="mt-1 font-semibold">{{ selectedDriver.approvedRideCategory ? selectedDriver.approvedRideCategory.toUpperCase() : (isDeliveryOnly(selectedDriver) ? 'DELIVERY (motorcycle)' : '-') }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Approved ride type</div><div class="mt-1 font-semibold">{{ selectedDriver.approvedRideCategory ? selectedDriver.approvedRideCategory.toUpperCase() : (isDeliveryOnly(selectedDriver) ? 'DELIVERY (motorcycle)' : '-') }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Trips</div><div class="mt-1 font-bold tabular-nums">{{ Number(selectedDriver.totalTrips || 0) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Total Distance (km)</div><div class="mt-1 font-bold tabular-nums">{{ Number(selectedDriver.totalDistanceKm || 0).toFixed(2) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Driver Earnings</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(Number(selectedDriver.driverEarnings || 0), tenantStore.branding.currency) }}</div></div>
@@ -751,7 +768,7 @@ onBeforeUnmount(() => {
 
         <div class="flex flex-wrap gap-2 border-t border-neutral-200 pt-4 dark:border-neutral-800">
           <button type="button" @click="startEdit(selectedDriver)" class="min-w-[110px] rounded-lg border border-sky-400 px-4 py-2 text-xs font-bold text-sky-800 hover:bg-sky-50 dark:text-sky-300">Edit</button>
-          <button type="button" @click="deleteDriver(selectedDriver)" class="min-w-[110px] rounded-lg bg-red-700 px-4 py-2 text-xs font-bold text-white hover:bg-red-800">Delete</button>
+          <button type="button" @click="requestDeleteDriver(selectedDriver)" class="min-w-[110px] rounded-lg bg-red-700 px-4 py-2 text-xs font-bold text-white hover:bg-red-800">Delete</button>
         </div>
       </div>
     </SlideDrawer>
@@ -889,8 +906,8 @@ onBeforeUnmount(() => {
             <div class="font-bold text-neutral-950 dark:text-white">{{ mapDriver.name }}</div>
             <div class="text-xs text-neutral-600 dark:text-neutral-300">
               {{ getDriverLatLng(mapDriver) ? `${getDriverLatLng(mapDriver).lat.toFixed(5)}, ${getDriverLatLng(mapDriver).lng.toFixed(5)}` : 'No location' }}
-              <span v-if="getDriverLatLng(mapDriver)?.accuracy != null"> â€¢ Acc {{ Number(getDriverLatLng(mapDriver).accuracy).toFixed(0) }}m</span>
-              <span> â€¢ {{ statusOf(mapDriver) === 'on_trip' ? 'On Trip' : statusOf(mapDriver) }}</span>
+              <span v-if="getDriverLatLng(mapDriver)?.accuracy != null"> • Acc {{ Number(getDriverLatLng(mapDriver).accuracy).toFixed(0) }}m</span>
+              <span> • {{ statusOf(mapDriver) === 'on_trip' ? 'On Trip' : statusOf(mapDriver) }}</span>
             </div>
             <div class="text-[11px] text-neutral-500">Last update: {{ formatTime((getDriverLatLng(mapDriver) || {}).lastSeenAt || mapDriver.lastLocationAt) }}</div>
           </div>
@@ -905,6 +922,30 @@ onBeforeUnmount(() => {
             :zoom="15"
           />
           <div v-else class="h-full flex items-center justify-center text-sm text-neutral-500">No location available</div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="deleteDialog.open" class="fixed inset-0 z-[140] flex items-center justify-center p-4">
+      <div class="absolute inset-0 bg-black/50" @click="closeDeleteDialog()"></div>
+      <div class="relative w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900">
+        <div class="flex items-start gap-3">
+          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-neutral-950 dark:text-white">Delete driver?</h3>
+            <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
+              You are about to delete <span class="font-semibold text-neutral-950 dark:text-white">{{ deleteDialog.driver?.name }}</span>.
+              This action cannot be undone.
+            </p>
+          </div>
+        </div>
+        <div class="mt-6 flex justify-end gap-2">
+          <button type="button" :disabled="deleteDialog.loading" @click="closeDeleteDialog()" class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold text-neutral-900 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:text-white dark:hover:bg-neutral-800">Cancel</button>
+          <button type="button" :disabled="deleteDialog.loading" @click="confirmDeleteDriver" class="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-60">
+            {{ deleteDialog.loading ? 'Deleting...' : 'Delete Driver' }}
+          </button>
         </div>
       </div>
     </div>
