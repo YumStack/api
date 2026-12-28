@@ -40,7 +40,7 @@ class GoogleDriveBackupAdminController extends Controller
     {
         $validated = $request->validate([
             'is_enabled' => 'boolean',
-            'frequency' => 'string|in:everyMinute,everyTwoMinutes,hourly,daily',
+            'frequency' => 'string|in:everyMinute,everyTwoMinutes,hourly,daily,weekly',
             'retention_count' => 'integer|min:1|max:50',
             'backup_folder_id' => 'string|nullable',
         ]);
@@ -100,8 +100,10 @@ class GoogleDriveBackupAdminController extends Controller
             $backup = BackupHistory::findOrFail($id);
             $content = $backupService->downloadBackupFile($backup);
 
+            $contentType = str_ends_with($backup->filename, '.sql') ? 'application/sql' : 'application/octet-stream';
+
             return response($content, 200, [
-                'Content-Type' => 'application/octet-stream',
+                'Content-Type' => $contentType,
                 'Content-Disposition' => 'attachment; filename="' . basename($backup->filename) . '"',
             ]);
         } catch (Throwable $e) {

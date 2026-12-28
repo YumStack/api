@@ -166,53 +166,36 @@ class GoogleDriveBackupService
         }
 
         $sqlPath = "{$storageDir}/{$filename}";
-        $gzPath = "{$sqlPath}.gz";
-        $encryptedFilename = "{$filename}.gz.enc";
-        $encryptedPath = "{$storageDir}/{$encryptedFilename}";
 
         try {
             $this->exportDatabase($sqlPath);
 
-            if (! file_exists($sqlPath) || filesize($sqlPath) === 0) {
+            if (! is_file($sqlPath) || filesize($sqlPath) === 0) {
                 throw new \RuntimeException('Database export produced an empty file.');
             }
 
-            $gzData = gzencode((string) file_get_contents($sqlPath), 9);
-            if ($gzData === false) {
-                throw new \RuntimeException('Failed to compress database export.');
-            }
-            file_put_contents($gzPath, $gzData);
-
-            $encryptionKey = $this->getEncryptionKey();
-            $iv = random_bytes(openssl_cipher_iv_length('aes-256-gcm'));
-            $tag = '';
-            $encryptedData = openssl_encrypt($gzData, 'aes-256-gcm', $encryptionKey, OPENSSL_RAW_DATA, $iv, $tag);
-            if ($encryptedData === false) {
-                throw new \RuntimeException('Failed to encrypt backup.');
-            }
-
-            file_put_contents($encryptedPath, $iv . $tag . $encryptedData);
-            $fileSize = filesize($encryptedPath);
+            $sqlContent = (string) file_get_contents($sqlPath);
+            $fileSize = filesize($sqlPath) ?: strlen($sqlContent);
 
             $folderId = $this->resolveFolderId();
             $fileMetadata = new DriveFile([
-                'name' => $encryptedFilename,
+                'name' => $filename,
             ]);
             if ($folderId) {
                 $fileMetadata->setParents([$folderId]);
             }
 
             $driveFile = $this->service->files->create($fileMetadata, [
-                'data' => file_get_contents($encryptedPath),
-                'mimeType' => 'application/octet-stream',
+                'data' => $sqlContent,
+                'mimeType' => 'text/x-sql',
                 'uploadType' => 'multipart',
                 'fields' => 'id, name, size',
             ]);
 
             BackupHistory::create([
-                'filename' => $encryptedFilename,
+                'filename' => $filename,
                 'drive_file_id' => $driveFile->getId(),
-                'size_bytes' => $fileSize ?: 0,
+                'size_bytes' => $fileSize,
                 'status' => 'success',
                 'completed_at' => now(),
             ]);
@@ -223,14 +206,14 @@ class GoogleDriveBackupService
             return [
                 'success' => true,
                 'drive_file_id' => $driveFile->getId(),
-                'filename' => $encryptedFilename,
-                'size_bytes' => $fileSize ?: 0,
+                'filename' => $filename,
+                'size_bytes' => $fileSize,
             ];
         } catch (Throwable $e) {
             Log::error('Google Drive backup failed', ['error' => $e->getMessage()]);
             if (Schema::hasTable('backup_history')) {
                 BackupHistory::create([
-                    'filename' => $encryptedFilename,
+                    'filename' => $filename,
                     'size_bytes' => 0,
                     'status' => 'failed',
                     'error_message' => mb_substr($e->getMessage(), 0, 500),
@@ -241,7 +224,6 @@ class GoogleDriveBackupService
             return ['success' => false, 'error' => $e->getMessage()];
         } finally {
             @unlink($sqlPath);
-            @unlink($gzPath);
         }
     }
 
@@ -275,30 +257,16 @@ class GoogleDriveBackupService
                 throw new \RuntimeException('Safety backup failed; restore aborted: ' . $safety['error']);
             }
 
-            $encryptedPath = "{$storageDir}/restore_{$backup->id}.enc";
+            $downloadPath = "{$storageDir}/restore_{$backup->id}.download";
             $sqlPath = "{$storageDir}/restore_{$backup->id}.sql";
 
             try {
                 $payload = $this->downloadDriveFile($backup->drive_file_id);
-                file_put_contents($encryptedPath, $payload);
+                file_put_contents($downloadPath, $payload);
 
-                $ivLength = openssl_cipher_iv_length('aes-256-gcm');
-                if (strlen($payload) < $ivLength + 16) {
-                    throw new \RuntimeException('Backup file is corrupted or truncated.');
-                }
-
-                $iv = substr($payload, 0, $ivLength);
-                $tag = substr($payload, $ivLength, 16);
-                $encryptedData = substr($payload, $ivLength + 16);
-
-                $gzData = openssl_decrypt($encryptedData, 'aes-256-gcm', $this->getEncryptionKey(), OPENSSL_RAW_DATA, $iv, $tag);
-                if ($gzData === false) {
-                    throw new \RuntimeException('Decryption integrity check failed. Invalid key or corrupted file.');
-                }
-
-                $sqlContent = gzdecode($gzData);
-                if ($sqlContent === false) {
-                    throw new \RuntimeException('Decompression failed. Corrupted Gzip file.');
+                $sqlContent = $this->decodeBackupPayload($filename, $payload);
+                if (trim($sqlContent) === '') {
+                    throw new \RuntimeException('Backup file contains no SQL statements.');
                 }
                 file_put_contents($sqlPath, $sqlContent);
 
@@ -312,7 +280,7 @@ class GoogleDriveBackupService
 
                 return ['success' => true, 'message' => 'Database restored successfully after safety backup.'];
             } finally {
-                @unlink($encryptedPath);
+                @unlink($downloadPath);
                 @unlink($sqlPath);
             }
         } catch (Throwable $e) {
@@ -392,9 +360,55 @@ class GoogleDriveBackupService
         return $folderId ? (string) $folderId : null;
     }
 
+    protected function decodeBackupPayload(string $filename, string $payload): string
+    {
+        // Legacy encrypted backups (.sql.gz.enc) remain restorable.
+        if (str_ends_with($filename, '.gz.enc')) {
+            $ivLength = openssl_cipher_iv_length('aes-256-gcm');
+            if (strlen($payload) < $ivLength + 16) {
+                throw new \RuntimeException('Backup file is corrupted or truncated.');
+            }
+
+            $iv = substr($payload, 0, $ivLength);
+            $tag = substr($payload, $ivLength, 16);
+            $encryptedData = substr($payload, $ivLength + 16);
+
+            $gzData = openssl_decrypt($encryptedData, 'aes-256-gcm', $this->getEncryptionKey(), OPENSSL_RAW_DATA, $iv, $tag);
+            if ($gzData === false) {
+                throw new \RuntimeException('Decryption integrity check failed. Invalid key or corrupted file.');
+            }
+
+            $sqlContent = gzdecode($gzData);
+            if ($sqlContent === false) {
+                throw new \RuntimeException('Decompression failed. Corrupted Gzip file.');
+            }
+
+            return $sqlContent;
+        }
+
+        if (str_ends_with($filename, '.gz')) {
+            $sqlContent = gzdecode($payload);
+            if ($sqlContent === false) {
+                throw new \RuntimeException('Decompression failed. Corrupted Gzip file.');
+            }
+
+            return $sqlContent;
+        }
+
+        // Standard .sql backup: verify it looks like a SQL dump rather than binary data.
+        if (str_contains($payload, "\0") || ! preg_match('/(CREATE TABLE|INSERT INTO|DROP TABLE|SET FOREIGN_KEY_CHECKS|-- MySQL dump)/i', $payload)) {
+            throw new \RuntimeException('Backup file does not contain a valid SQL dump.');
+        }
+
+        return $payload;
+    }
+
     protected function pruneLocalBackups(string $storageDir): void
     {
-        $files = glob($storageDir . DIRECTORY_SEPARATOR . 'yeha_ride_backup_*.sql.gz.enc') ?: [];
+        $files = array_merge(
+            glob($storageDir . DIRECTORY_SEPARATOR . 'yeha_ride_backup_*.sql') ?: [],
+            glob($storageDir . DIRECTORY_SEPARATOR . 'yeha_ride_backup_*.sql.gz.enc') ?: []
+        );
         if (count($files) <= 5) {
             return;
         }

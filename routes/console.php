@@ -5,8 +5,6 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 use App\Models\BackupSetting;
 use App\Services\GoogleDriveBackupService;
-use App\Models\BackupHistory;
-use App\Models\GoogleDriveToken;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -14,54 +12,55 @@ Artisan::command('inspire', function () {
 
 Schedule::command('yeha:housekeeping --days=14')->dailyAt('03:10')->name('yeha.housekeeping');
 
-// Dynamic Google Drive Backup Scheduler
-$scheduleCallback = function () {
-    try {
-        $settings = BackupSetting::first();
-        if (!$settings || !$settings->is_enabled) {
-            return;
-        }
-
-        $service = app(GoogleDriveBackupService::class);
-        $result = $service->createAndUploadBackup();
-
-        if ($result['success']) {
-            // Retention check
-            $retention = $settings->retention_count ?? 3;
-            $successBackups = BackupHistory::where('status', 'success')->latest()->get();
-
-            if ($successBackups->count() > $retention) {
-                $toDelete = $successBackups->skip($retention);
-                foreach ($toDelete as $old) {
-                    try {
-                        // Delete from Google Drive if possible or just history
-                        $old->delete();
-                    } catch (\Exception $e) {}
-                }
-            }
-        }
-    } catch (\Exception $e) {
-        \Illuminate\Support\Facades\Log::error('Scheduled Google Drive backup failed: ' . $e->getMessage());
-    }
-};
-
-$event = Schedule::call($scheduleCallback)->name('google.drive.dynamic.backup')->withoutOverlapping();
-
-// Frequency mapping (guarded: DB/table may not exist during fresh deploy/package discovery)
-$frequency = 'hourly';
+// Dynamic Google Drive Backup Scheduler.
+// Settings are read on every `schedule:run` invocation so toggling Automatic Backup
+// or changing the frequency in /settings/backups takes effect immediately.
 try {
-    if (\Illuminate\Support\Facades\Schema::hasTable('backup_settings')) {
-        $frequency = BackupSetting::value('frequency') ?: 'hourly';
-    }
+    $scheduleReady = \Illuminate\Support\Facades\Schema::hasTable('backup_settings');
+    $settings = $scheduleReady ? BackupSetting::first() : null;
 } catch (\Throwable $e) {
-    $frequency = 'hourly';
+    $scheduleReady = false;
+    $settings = null;
 }
-if ($frequency === 'everyMinute') {
-    $event->everyMinute();
-} elseif ($frequency === 'everyTwoMinutes') {
-    $event->everyTwoMinutes();
-} elseif ($frequency === 'daily') {
-    $event->dailyAt('02:00');
-} else {
-    $event->hourly();
+
+if ($scheduleReady && $settings && $settings->is_enabled) {
+    $scheduleCallback = function () {
+        try {
+            $current = BackupSetting::first();
+            if (!$current || !$current->is_enabled) {
+                return;
+            }
+
+            $service = app(GoogleDriveBackupService::class);
+            $result = $service->createAndUploadBackup();
+
+            if (!$result['success']) {
+                \Illuminate\Support\Facades\Log::warning('Scheduled Google Drive backup failed: ' . $result['error']);
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Scheduled Google Drive backup failed: ' . $e->getMessage());
+        }
+    };
+
+    $event = Schedule::call($scheduleCallback)
+        ->name('google.drive.dynamic.backup')
+        ->withoutOverlapping();
+
+    switch ($settings->frequency) {
+        case 'everyMinute':
+            $event->everyMinute();
+            break;
+        case 'everyTwoMinutes':
+            $event->everyTwoMinutes();
+            break;
+        case 'daily':
+            $event->dailyAt('02:00');
+            break;
+        case 'weekly':
+            $event->weeklyOn(0, '02:00');
+            break;
+        default:
+            $event->hourly();
+            break;
+    }
 }

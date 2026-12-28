@@ -48,7 +48,7 @@ class BackupAdminTest extends TestCase
 
             public function createAndUploadBackup(): array
             {
-                return ['success' => true, 'filename' => 'yeha_ride_backup_test.sql.gz.enc', 'drive_file_id' => 'drive_1'];
+                return ['success' => true, 'filename' => 'yeha_ride_backup_test.sql', 'drive_file_id' => 'drive_1'];
             }
 
             public function restoreBackup($backupId): array
@@ -99,12 +99,19 @@ class BackupAdminTest extends TestCase
             'retention_count' => 5,
         ])->assertOk()->assertJsonPath('data.frequency', 'daily');
 
+        $this->putJson('/api/v1/admin/backups/settings', [
+            'is_enabled' => false,
+            'frequency' => 'weekly',
+        ])->assertOk()
+            ->assertJsonPath('data.is_enabled', false)
+            ->assertJsonPath('data.frequency', 'weekly');
+
         $this->postJson('/api/v1/admin/backups/trigger')
             ->assertOk()
-            ->assertJsonPath('data.filename', 'yeha_ride_backup_test.sql.gz.enc');
+            ->assertJsonPath('data.filename', 'yeha_ride_backup_test.sql');
 
         $backup = BackupHistory::create([
-            'filename' => 'yeha_ride_backup_test.sql.gz.enc',
+            'filename' => 'yeha_ride_backup_test.sql',
             'drive_file_id' => 'drive_1',
             'size_bytes' => 1024,
             'status' => 'success',
@@ -117,7 +124,7 @@ class BackupAdminTest extends TestCase
 
         $this->get("/api/v1/admin/backups/download/{$backup->id}")
             ->assertOk()
-            ->assertHeader('content-disposition', 'attachment; filename="yeha_ride_backup_test.sql.gz.enc"');
+            ->assertHeader('content-disposition', 'attachment; filename="yeha_ride_backup_test.sql"');
 
         $this->deleteJson("/api/v1/admin/backups/delete/{$backup->id}")
             ->assertOk();

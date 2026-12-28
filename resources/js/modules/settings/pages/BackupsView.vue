@@ -66,8 +66,12 @@
             <option value="everyTwoMinutes">Every 2 Minutes (Testing)</option>
             <option value="everyMinute">Every 1 Minute (Testing)</option>
             <option value="hourly">Hourly</option>
-            <option value="daily">Daily (2:00 AM)</option>
+            <option value="daily">One Day / Once a Day (2:00 AM)</option>
+            <option value="weekly">Weekly (Sunday 2:00 AM)</option>
           </select>
+          <p class="text-xs text-gray-500 mt-1">
+            Automatic backups run only when Automatic Backup is enabled. Backups are saved as plain .sql files on Google Drive.
+          </p>
         </div>
 
         <div>
@@ -278,7 +282,7 @@ const downloadBackup = async (id) => {
     const response = await httpClient.get(`/admin/backups/download/${id}`, { responseType: 'blob' })
     const disposition = response.headers['content-disposition'] || ''
     const match = disposition.match(/filename="?([^";]+)"?/i)
-    const filename = match ? match[1] : `yeha_ride_backup_${id}.sql.gz.enc`
+    const filename = match ? match[1] : `yeha_ride_backup_${id}.sql`
     const url = URL.createObjectURL(new Blob([response.data]))
     const link = document.createElement('a')
     link.href = url
