@@ -1,12 +1,10 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { appEnv } from '@/config/env';
 import { settingsService } from '@/modules/settings/services/settingsService';
 import { useAuthStore } from '@/stores/auth';
 import { useTenantStore } from '@/stores/app';
 import { useToastStore } from '@/stores/toast';
-
 import { formatDateTime } from '@/utils/formatters';
 
 const { t } = useI18n();
@@ -17,7 +15,6 @@ const toastStore = useToastStore();
 const activeTab = ref('branding');
 
 const brandForm = ref({ ...tenantStore.branding });
-const fareForm = ref({ ...tenantStore.fareConfig });
 const moduleForm = ref({ ...tenantStore.modules });
 
 const smsForm = ref({
@@ -41,56 +38,7 @@ const appUpdateForm = ref({
 });
 const savingAppUpdate = ref(false);
 
-const roles = ref([]);
-const users = ref([]);
-const userForm = ref({ name: '', email: '', phone: '', role: 'company_admin', password: '', status: 'active' });
-const editingUserId = ref(null);
-const selectedRoleKey = ref('company_admin');
 const auditLogs = ref([]);
-
-const showRoleForm = ref(false);
-const editingRoleKey = ref(null);
-const savingRole = ref(false);
-const roleForm = ref({ name: '', description: '', defaultRoute: '/admin' });
-
-const roleRouteOptions = [
-  { value: '/admin', label: 'Company Dashboard' },
-  { value: '/super-admin', label: 'Super Admin Dashboard' },
-  { value: '/call-center', label: 'Call Center' },
-  { value: '/finance', label: 'Finance' },
-  { value: '/support', label: 'Support' },
-  { value: '/drivers', label: 'Drivers' },
-  { value: '/reports', label: 'Reports' },
-  { value: '/settings', label: 'Settings' },
-];
-
-const rbacModules = [
-  'company_dashboard',
-  'call_center',
-  'drivers',
-  'passengers',
-  'rides',
-  'deliveries',
-  'finance',
-  'support',
-  'notifications',
-  'reports',
-  'settings',
-  'rbac',
-  'audit_logs',
-];
-
-const rbacActions = [
-  'view',
-  'create',
-  'edit',
-  'delete',
-  'approve',
-  'reject',
-  'assign',
-  'export',
-  'manage_settings',
-];
 
 function smsStorageKey() {
   return `yr_sms_gateway_${tenantStore.activeCompanyId || 'default'}`;
@@ -109,7 +57,6 @@ function loadSmsConfig() {
     const raw = localStorage.getItem(smsStorageKey());
     if (raw) {
       const parsed = JSON.parse(raw);
-      // keep API key local-only reference
       if (parsed.apiKey) smsForm.value.apiKey = parsed.apiKey;
     }
   } catch {
@@ -128,7 +75,6 @@ async function saveSmsConfig() {
     ...(tenantStore.activeTenant?.modules || {}),
     smsGateway: payload,
   });
-  // API key stays local only (never stored in DB)
   localStorage.setItem(smsStorageKey(), JSON.stringify({ apiKey: smsForm.value.apiKey || '' }));
   settingsService.recordAudit({
     companyId: tenantStore.activeCompanyId,
@@ -173,68 +119,17 @@ async function saveAppUpdateSettings() {
 
 function syncForms() {
   brandForm.value = { ...tenantStore.branding };
-  fareForm.value = { ...tenantStore.fareConfig };
   moduleForm.value = { ...tenantStore.modules };
   loadSmsConfig();
 }
 
 async function loadSecurityData() {
-  const [roleList, logs] = await Promise.all([
-    settingsService.listRoles(),
-    settingsService.listAuditLogs(tenantStore.activeCompanyId, authStore.isSuperAdmin),
-  ]);
-  roles.value = roleList;
-  auditLogs.value = logs;
-  if (!roles.value.some((r) => r.key === selectedRoleKey.value)) {
-    selectedRoleKey.value = roles.value[0]?.key || '';
-  }
-}
-
-async function loadUsers() {
   try {
-    users.value = await settingsService.listUsers();
+    auditLogs.value = await settingsService.listAuditLogs(tenantStore.activeCompanyId, authStore.isSuperAdmin);
   } catch (e) {
-    users.value = [];
+    auditLogs.value = [];
   }
 }
-
-async function createUser() {
-  try {
-    if (!userForm.value.name || !userForm.value.email || !userForm.value.password) {
-      toastStore.push({ title: 'Users', description: 'Name, email and password are required.', variant: 'error' });
-      return;
-    }
-    await settingsService.createUser({ ...userForm.value });
-    toastStore.push({ title: 'User created', description: userForm.value.email, variant: 'success' });
-    userForm.value = { name: '', email: '', phone: '', role: 'company_admin', password: '', status: 'active' };
-    editingUserId.value = null;
-    await loadUsers();
-  } catch (e) {
-    toastStore.push({ title: 'Users', description: e?.response?.data?.message || 'Could not create user.', variant: 'error' });
-  }
-}
-
-function startEditUser(u) {
-  editingUserId.value = u.id;
-  userForm.value = { name: u.name || '', email: u.email || '', phone: u.phone || '', role: u.role || 'company_admin', password: '', status: u.status || 'active' };
-}
-
-function cancelEditUser() {
-  editingUserId.value = null;
-  userForm.value = { name: '', email: '', phone: '', role: 'company_admin', password: '', status: 'active' };
-}
-
-async function toggleUserStatus(u) {
-  try {
-    const newStatus = u.status === 'suspended' ? 'active' : 'suspended';
-    await settingsService.updateUser(u.id, { status: newStatus });
-    toastStore.push({ title: 'User updated', description: `${u.email} is now ${newStatus}.`, variant: 'success' });
-    await loadUsers();
-  } catch (e) {
-    toastStore.push({ title: 'Users', description: 'Could not update status.', variant: 'error' });
-  }
-}
-
 
 async function saveBranding() {
   await tenantStore.updateBranding(brandForm.value);
@@ -255,10 +150,8 @@ async function uploadLogo(event) {
   if (!file) return;
   try {
     const updated = await settingsService.uploadCompanyLogo(tenantStore.activeCompanyId, file);
-    // update local form and store
     if (updated?.branding) {
       brandForm.value = { ...brandForm.value, ...updated.branding };
-      // refresh tenant store data
       await tenantStore.fetchCompanies();
       syncForms();
     }
@@ -266,43 +159,7 @@ async function uploadLogo(event) {
   } catch (e) {
     toastStore.push({ title: 'Logo upload failed', description: e?.response?.data?.message || 'Could not upload logo.', variant: 'error' });
   }
-  // clear input
   if (event.target) event.target.value = '';
-}
-
-async function savePricing() {
-  try {
-    const saved = await tenantStore.updateFareConfig(fareForm.value);
-    fareForm.value = {
-      ...fareForm.value,
-      category: saved.category,
-      label: saved.label,
-      currency: saved.currency,
-      baseFare: saved.baseFare,
-      perKm: saved.perKm,
-      perMinute: saved.perMinute,
-      minimumFare: saved.minimumFare,
-      commissionPercent: saved.commissionPercent,
-    };
-    await tenantStore.fetchFareConfig();
-    syncForms();
-    settingsService.recordAudit({
-      companyId: tenantStore.activeCompanyId,
-      actorName: authStore.user?.name || 'Admin',
-      actorRole: authStore.user?.role || 'company_admin',
-      action: 'settings.fare_updated',
-      resource: 'Fare Configuration',
-      details: `Base ${fareForm.value.baseFare}, PerKm ${fareForm.value.perKm}, Commission ${fareForm.value.commissionPercent}%`,
-    });
-    await loadSecurityData();
-    toastStore.push({ title: t('settings.pricing'), description: t('app.save'), variant: 'success' });
-  } catch (error) {
-    toastStore.push({
-      title: t('settings.pricing'),
-      description: error?.message || 'Could not save fare settings.',
-      variant: 'error',
-    });
-  }
 }
 
 async function saveModules() {
@@ -310,110 +167,9 @@ async function saveModules() {
   toastStore.push({ title: t('settings.integrations'), description: t('app.save'), variant: 'success' });
 }
 
-function resetRoleForm() {
-  editingRoleKey.value = null;
-  roleForm.value = { name: '', description: '', defaultRoute: '/admin' };
-  showRoleForm.value = false;
-}
-
-function openCreateRole() {
-  resetRoleForm();
-  showRoleForm.value = true;
-}
-
-function openEditRole(role) {
-  if (!role) return;
-  editingRoleKey.value = role.key;
-  roleForm.value = {
-    name: role.name || '',
-    description: role.description || '',
-    defaultRoute: role.defaultRoute || '/admin',
-  };
-  showRoleForm.value = true;
-}
-
-async function saveRole() {
-  const name = roleForm.value.name?.trim();
-  if (!name) {
-    toastStore.push({ title: 'Roles', description: 'Role name is required.', variant: 'error' });
-    return;
-  }
-
-  savingRole.value = true;
-  try {
-    if (editingRoleKey.value) {
-      const updated = await settingsService.updateRole(editingRoleKey.value, {
-        name,
-        description: roleForm.value.description?.trim() || '',
-        defaultRoute: roleForm.value.defaultRoute || '/admin',
-      });
-      const idx = roles.value.findIndex((r) => r.key === updated.key);
-      if (idx !== -1) roles.value[idx] = updated;
-      toastStore.push({ title: 'Role updated', description: `${updated.name} was saved.`, variant: 'success' });
-    } else {
-      const created = await settingsService.createRole({
-        name,
-        description: roleForm.value.description?.trim() || '',
-        defaultRoute: roleForm.value.defaultRoute || '/admin',
-        permissions: {},
-      });
-      roles.value.push(created);
-      selectedRoleKey.value = created.key;
-      toastStore.push({ title: 'Role created', description: `${created.name} is ready. Set its features below.`, variant: 'success' });
-    }
-    await authStore.syncRoles();
-    resetRoleForm();
-  } catch (e) {
-    toastStore.push({ title: 'Roles', description: e?.response?.data?.message || e?.message || 'Could not save role.', variant: 'error' });
-  } finally {
-    savingRole.value = false;
-  }
-}
-
-async function removeRole(role) {
-  if (!role) return;
-  if (role.key === 'super_admin') {
-    toastStore.push({ title: 'Roles', description: 'Super Admin role cannot be deleted.', variant: 'error' });
-    return;
-  }
-
-  const confirmed = window.confirm(`Delete role "${role.name}"? This cannot be undone.`);
-  if (!confirmed) return;
-
-  try {
-    await settingsService.deleteRole(role.key);
-    roles.value = roles.value.filter((r) => r.key !== role.key);
-    if (selectedRoleKey.value === role.key) {
-      selectedRoleKey.value = roles.value[0]?.key || '';
-    }
-    if (editingRoleKey.value === role.key) resetRoleForm();
-    await authStore.syncRoles();
-    toastStore.push({ title: 'Role deleted', description: `${role.name} was removed.`, variant: 'success' });
-  } catch (e) {
-    toastStore.push({ title: 'Roles', description: e?.response?.data?.message || e?.message || 'Could not delete role.', variant: 'error' });
-  }
-}
-
-async function togglePerm(module, action) {
-  if (!selectedRoleKey.value) return;
-  try {
-    const updated = await settingsService.togglePermission(selectedRoleKey.value, module, action);
-    const idx = roles.value.findIndex((r) => r.key === updated.key);
-    if (idx !== -1) roles.value[idx] = updated;
-    await authStore.syncRoles();
-    toastStore.push({ title: updated.name, description: `${module} · ${action}`, variant: 'info' });
-  } catch (e) {
-    toastStore.push({ title: 'Roles', description: e?.response?.data?.message || e?.message || 'Could not update permission.', variant: 'error' });
-  }
-}
-
 onMounted(async () => {
-  if (appEnv.apiMode === 'laravel') {
-    await tenantStore.fetchFareConfig();
-  }
   syncForms();
   void loadSecurityData();
-  void loadUsers();
   void loadAppUpdateSettings();
 });
 
@@ -421,44 +177,29 @@ watch(() => tenantStore.activeCompanyId, () => {
   syncForms();
   void loadSecurityData();
 });
-
-watch(
-  () => tenantStore.fareConfig,
-  () => syncForms(),
-  { deep: true },
-);
 </script>
 
 <template>
   <div class="space-y-6">
-    <!-- Tab Selector -->
     <div class="flex flex-wrap items-center gap-1 rounded-xl border border-neutral-200 bg-white p-1.5 dark:border-neutral-800 dark:bg-neutral-900">
       <button
         v-for="tab in [
           { key: 'branding', label: t('settings.branding') },
-          { key: 'pricing', label: t('settings.pricing') },
           { key: 'integrations', label: t('settings.integrations') },
           { key: 'app-update', label: 'App Update' },
-          { key: 'users', label: 'Users' },
-          { key: 'rbac', label: t('settings.rbac') },
-          { key: 'audit', label: t('settings.auditLogs') },
           { key: 'backups', label: 'Backups' },
+          { key: 'audit', label: t('settings.auditLogs') },
         ]"
         :key="tab.key"
         type="button"
         @click="activeTab = tab.key"
         class="rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap"
-        :class="
-          activeTab === tab.key
-            ? 'bg-neutral-950 text-amber-300 dark:bg-amber-400 dark:text-neutral-950'
-            : 'text-neutral-800 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800'
-        "
+        :class="activeTab === tab.key ? 'bg-neutral-950 text-amber-300 dark:bg-amber-400 dark:text-neutral-950' : 'text-neutral-800 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800'"
       >
         {{ tab.label }}
       </button>
     </div>
 
-    <!-- White-Label Branding & Localization -->
     <div v-if="activeTab === 'branding'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
       <form class="space-y-5 max-w-3xl" @submit.prevent="saveBranding">
         <div class="grid gap-4 sm:grid-cols-2">
@@ -538,42 +279,6 @@ watch(
       </form>
     </div>
 
-    <!-- Fare & Commission Pricing -->
-    <div v-if="activeTab === 'pricing'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
-      <form class="space-y-4 max-w-2xl" @submit.prevent="savePricing">
-        <div class="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">{{ t('finance.baseFare') }} ({{ fareForm.currency }})</label>
-            <input v-model.number="fareForm.baseFare" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 tabular-nums dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">{{ t('finance.perKm') }} ({{ fareForm.currency }})</label>
-            <input v-model.number="fareForm.perKm" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 tabular-nums dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">{{ t('finance.perMinute') }} ({{ fareForm.currency }})</label>
-            <input v-model.number="fareForm.perMinute" type="number" step="0.5" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 tabular-nums dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">{{ t('finance.commission') }} (%)</label>
-            <input v-model.number="fareForm.commissionPercent" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 tabular-nums dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Delivery Base Fare ({{ fareForm.currency }})</label>
-            <input v-model.number="fareForm.deliveryBaseFare" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 tabular-nums dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Delivery Per Km ({{ fareForm.currency }})</label>
-            <input v-model.number="fareForm.deliveryPerKm" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 tabular-nums dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-          </div>
-        </div>
-        <button type="submit" class="rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 dark:bg-amber-400 dark:text-neutral-950">
-          {{ t('app.save') }}
-        </button>
-      </form>
-    </div>
-
-    <!-- Integrations & Modules -->
     <div v-if="activeTab === 'integrations'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
       <div class="space-y-5 max-w-2xl">
         <div class="space-y-2">
@@ -640,7 +345,6 @@ watch(
       </div>
     </div>
 
-    <!-- Users Management -->
     <div v-if="activeTab === 'app-update'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
       <div class="flex items-start justify-between gap-4">
         <div>
@@ -703,241 +407,11 @@ watch(
       </form>
     </div>
 
-    <div v-if="activeTab === 'users'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
-      <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white mb-4">User Management</h2>
-      <form class="space-y-4 max-w-2xl mb-6" @submit.prevent="createUser">
-        <div class="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Name</label>
-            <input v-model="userForm.name" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Email</label>
-            <input v-model="userForm.email" type="email" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Phone</label>
-            <input v-model="userForm.phone" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Role</label>
-            <select v-model="userForm.role" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white">
-              <option v-for="r in roles" :key="r.key" :value="r.key">{{ r.name }}</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Password {{ editingUserId ? '(leave blank to keep)' : '' }}</label>
-            <input v-model="userForm.password" type="password" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Status</label>
-            <select v-model="userForm.status" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white">
-              <option value="active">Active</option>
-              <option value="suspended">Suspended</option>
-            </select>
-          </div>
-        </div>
-        <div class="flex gap-2">
-          <button type="submit" class="rounded-lg bg-neutral-950 px-4 py-2 text-sm font-bold text-amber-300 hover:bg-neutral-800 dark:bg-amber-400 dark:text-neutral-950">{{ editingUserId ? 'Update User' : 'Create User' }}</button>
-          <button v-if="editingUserId" type="button" @click="cancelEditUser" class="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-bold dark:border-neutral-700">Cancel</button>
-        </div>
-      </form>
-      <div class="overflow-x-auto">
-        <table class="w-full text-left text-xs">
-          <thead class="border-b border-neutral-200 dark:border-neutral-800">
-            <tr><th class="py-2 pr-4">Name</th><th class="py-2 pr-4">Email</th><th class="py-2 pr-4">Role</th><th class="py-2 pr-4">Status</th><th class="py-2 pr-4">Actions</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="u in users" :key="u.id" class="border-b border-neutral-100 dark:border-neutral-800">
-              <td class="py-2 pr-4">{{ u.name }}</td>
-              <td class="py-2 pr-4">{{ u.email }}</td>
-              <td class="py-2 pr-4">{{ u.role }}</td>
-              <td class="py-2 pr-4">{{ u.status }}</td>
-              <td class="py-2 pr-4 flex gap-2">
-                <button type="button" @click="startEditUser(u)" class="text-amber-600 hover:underline">Edit</button>
-                <button type="button" @click="toggleUserStatus(u)" class="text-blue-600 hover:underline">{{ u.status === 'suspended' ? 'Activate' : 'Suspend' }}</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-if="!users.length" class="py-4 text-neutral-500 text-sm">No users yet.</p>
-      </div>
-    </div>
-
-    <!-- Roles & Permissions (RBAC) -->
-    <div v-if="activeTab === 'rbac'" class="space-y-6">
-      <div class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
-        <div class="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Roles &amp; Features</h2>
-            <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Create roles manually (e.g. Accountant, Super Admin, Call Center), edit role names, and control feature permissions.</p>
-          </div>
-          <button
-            type="button"
-            @click="showRoleForm ? resetRoleForm() : openCreateRole()"
-            class="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-bold text-amber-300 hover:bg-neutral-800 dark:bg-amber-400 dark:text-neutral-950"
-          >
-            {{ showRoleForm && !editingRoleKey ? 'Close' : 'Add Role' }}
-          </button>
-        </div>
-
-        <div class="mt-5 grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <!-- Roles list -->
-          <div class="space-y-2">
-            <div class="text-[11px] font-bold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Roles</div>
-            <div class="space-y-2">
-              <button
-                v-for="r in roles"
-                :key="r.key"
-                type="button"
-                @click="selectedRoleKey = r.key"
-                class="w-full rounded-lg border px-3 py-2.5 text-left transition-colors"
-                :class="selectedRoleKey === r.key
-                  ? 'border-amber-400 bg-amber-50 dark:border-amber-500/60 dark:bg-amber-500/10'
-                  : 'border-neutral-200 bg-neutral-50 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-800'"
-              >
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-sm font-semibold text-neutral-950 dark:text-white">{{ r.name }}</span>
-                  <span v-if="r.isSystem" class="rounded-full bg-neutral-200 px-2 py-0.5 text-[10px] font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">System</span>
-                </div>
-                <div class="mt-0.5 font-mono text-[10px] text-neutral-500 dark:text-neutral-400">{{ r.key }}</div>
-              </button>
-              <p v-if="!roles.length" class="rounded-lg border border-dashed border-neutral-300 px-3 py-4 text-xs text-neutral-500 dark:border-neutral-700 dark:text-neutral-400">No roles found.</p>
-            </div>
-          </div>
-
-          <!-- Role details / form -->
-          <div class="space-y-4">
-            <div class="rounded-lg border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-              <div class="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div class="text-[11px] font-bold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                    {{ editingRoleKey ? 'Edit role' : (showRoleForm ? 'New role' : 'Selected role') }}
-                  </div>
-                  <div v-if="!showRoleForm" class="mt-1 text-sm font-semibold text-neutral-950 dark:text-white">
-                    {{ roles.find((r) => r.key === selectedRoleKey)?.name || 'Select a role' }}
-                  </div>
-                  <div v-if="!showRoleForm && roles.find((r) => r.key === selectedRoleKey)?.description" class="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
-                    {{ roles.find((r) => r.key === selectedRoleKey)?.description }}
-                  </div>
-                </div>
-                <div v-if="!showRoleForm" class="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    :disabled="!selectedRoleKey"
-                    @click="openEditRole(roles.find((r) => r.key === selectedRoleKey))"
-                    class="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-bold text-neutral-900 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:text-white dark:hover:bg-neutral-800"
-                  >
-                    Edit Role
-                  </button>
-                  <button
-                    type="button"
-                    :disabled="!selectedRoleKey || selectedRoleKey === 'super_admin'"
-                    @click="removeRole(roles.find((r) => r.key === selectedRoleKey))"
-                    class="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900/60 dark:text-rose-300 dark:hover:bg-rose-950/30"
-                  >
-                    Delete Role
-                  </button>
-                </div>
-              </div>
-
-              <form v-if="showRoleForm" class="mt-4 space-y-4" @submit.prevent="saveRole">
-                <div class="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Role name <span class="text-rose-500">*</span></label>
-                    <input
-                      v-model="roleForm.name"
-                      type="text"
-                      placeholder="e.g. Accountant, Call Center"
-                      class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
-                    />
-                  </div>
-                  <div>
-                    <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Default landing page</label>
-                    <select v-model="roleForm.defaultRoute" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white">
-                      <option v-for="opt in roleRouteOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-                    </select>
-                  </div>
-                  <div class="sm:col-span-2">
-                    <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Description</label>
-                    <input
-                      v-model="roleForm.description"
-                      type="text"
-                      placeholder="What this role can do"
-                      class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
-                    />
-                  </div>
-                </div>
-                <div class="flex flex-wrap gap-2">
-                  <button type="submit" :disabled="savingRole" class="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-bold text-amber-300 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">
-                    {{ savingRole ? 'Saving...' : (editingRoleKey ? 'Save Changes' : 'Create Role') }}
-                  </button>
-                  <button type="button" @click="resetRoleForm" class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-900 dark:border-neutral-700 dark:text-white">
-                    Cancel
-                  </button>
-                </div>
-                <p v-if="!editingRoleKey" class="text-[11px] text-neutral-500 dark:text-neutral-400">After creating the role, use the feature matrix below to grant permissions.</p>
-              </form>
-
-              <div v-else class="mt-3 flex flex-wrap gap-3 text-[11px] text-neutral-500 dark:text-neutral-400">
-                <span><span class="font-semibold text-neutral-700 dark:text-neutral-300">Key:</span> <span class="font-mono">{{ roles.find((r) => r.key === selectedRoleKey)?.key || '—' }}</span></span>
-                <span><span class="font-semibold text-neutral-700 dark:text-neutral-300">Default route:</span> <span class="font-mono">{{ roles.find((r) => r.key === selectedRoleKey)?.defaultRoute || '—' }}</span></span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
-        <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
-          <div>
-            <h3 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Role Features / Permissions</h3>
-            <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-              {{ selectedRoleKey === 'super_admin' ? 'Super Admin has full access and is locked.' : 'Toggle features for the selected role. Changes save automatically.' }}
-            </p>
-          </div>
-          <select v-model="selectedRoleKey" class="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs font-bold text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white">
-            <option v-for="r in roles" :key="r.key" :value="r.key">{{ r.name }}</option>
-          </select>
-        </div>
-
-        <div class="overflow-x-auto overscroll-x-contain">
-          <table class="w-full border-collapse text-left text-xs">
-            <thead>
-              <tr class="border-b border-neutral-200 text-neutral-800 dark:border-neutral-800 dark:text-neutral-100">
-                <th class="py-2.5 pr-4 font-bold">Module / Feature</th>
-                <th v-for="act in rbacActions" :key="act" class="px-2 py-2.5 text-center font-bold capitalize">
-                  {{ act.replace('_', ' ') }}
-                </th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
-              <tr v-for="mod in rbacModules" :key="mod">
-                <td class="py-2.5 pr-4 font-semibold capitalize text-neutral-950 dark:text-white">
-                  {{ mod.replace(/_/g, ' ') }}
-                </td>
-                <td v-for="act in rbacActions" :key="act" class="px-2 py-2.5 text-center">
-                  <input
-                    type="checkbox"
-                    :disabled="selectedRoleKey === 'super_admin'"
-                    :checked="Boolean(roles.find((r) => r.key === selectedRoleKey)?.permissions?.[mod]?.includes(act))"
-                    @change="togglePerm(mod, act)"
-                    class="rounded border-neutral-400 text-amber-600 focus:ring-amber-500"
-                  />
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- Audit Logs -->
     <div v-if="activeTab === 'backups'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
       <div class="max-w-2xl space-y-4">
         <div>
-          <h3 class="text-sm font-bold text-neutral-900 dark:text-neutral-100">Database & Google Drive Backups</h3>
-          <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Connect Google Drive and manage database backups/restores.</p>
+          <h3 class="text-sm font-bold text-neutral-900 dark:text-neutral-100">Database &amp; Google Drive Backups</h3>
+          <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Connect Google Drive and manage database backups/restores from System Settings.</p>
         </div>
         <RouterLink
           to="/settings/backups"
@@ -963,16 +437,8 @@ watch(
             <div>{{ log.ipAddress }}</div>
           </div>
         </div>
+        <p v-if="!auditLogs.length" class="py-4 text-sm text-neutral-500 dark:text-neutral-400">No audit logs yet.</p>
       </div>
     </div>
   </div>
 </template>
-
-
-
-
-
-
-
-
-

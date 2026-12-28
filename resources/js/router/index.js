@@ -18,6 +18,8 @@ const routes = [
   { path: '/support', name: 'support', component: () => import('@/modules/support/pages/SupportView.vue'), meta: { layout: 'dashboard', module: 'support' } },
   { path: '/notifications', name: 'notifications', component: () => import('@/modules/notifications/pages/NotificationsView.vue'), meta: { layout: 'dashboard', module: 'notifications' } },
   { path: '/reports', name: 'reports', component: () => import('@/modules/reports/pages/ReportsView.vue'), meta: { layout: 'dashboard', module: 'reports' } },
+  { path: '/company-users', name: 'company-users', component: () => import('@/modules/users/pages/CompanyUsersView.vue'), meta: { layout: 'dashboard', module: 'rbac' } },
+  { path: '/fare-rules', name: 'fare-rules', component: () => import('@/modules/fare/pages/FareRulesView.vue'), meta: { layout: 'dashboard', module: 'settings' } },
   { path: '/settings', name: 'settings', component: () => import('@/modules/settings/pages/SettingsView.vue'), meta: { layout: 'dashboard', module: 'settings' } },
   { path: '/settings/backups', name: 'settings-backups', component: () => import('@/modules/settings/pages/BackupsView.vue'), meta: { layout: 'dashboard', module: 'settings' } },
   { path: '/:pathMatch(.*)*', redirect: '/login' },

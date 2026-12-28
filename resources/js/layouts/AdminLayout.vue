@@ -6,7 +6,7 @@ import {
   BarChart3,
   Bell,
   Car,
-  Database,
+  CircleDollarSign,
   ChevronLeft,
   ChevronRight,
   LayoutDashboard,
@@ -53,12 +53,13 @@ const allNavItems = [
   { to: '/rides', labelKey: 'nav.rides', module: 'rides', icon: RouteIcon },
   { to: '/deliveries', labelKey: 'nav.deliveries', module: 'deliveries', icon: Package, requiresDeliveryModule: true },
   { to: '/finance', labelKey: 'nav.finance', module: 'finance', icon: Wallet },
+  { to: '/fare-rules', label: 'Fare & Commission Rules', module: 'settings', icon: CircleDollarSign },
   { to: '/wallet', labelKey: 'nav.wallet', module: 'finance', icon: Wallet },
   { to: '/support', labelKey: 'nav.support', module: 'support', icon: LifeBuoy },
   { to: '/notifications', labelKey: 'nav.notifications', module: 'notifications', icon: Bell },
   { to: '/reports', labelKey: 'nav.reports', module: 'reports', icon: BarChart3 },
-  { to: '/settings/backups', label: 'Backups', labelKey: 'nav.backups', module: 'settings', icon: Database },
-  { to: '/settings', labelKey: 'nav.settings', module: 'settings', icon: Settings },
+  { to: '/company-users', label: 'Company Users', module: 'rbac', icon: ShieldCheck },
+  { to: '/settings', label: 'System Settings', module: 'settings', icon: Settings },
 ];
 
 const visibleNavItems = computed(() =>
@@ -69,8 +70,13 @@ const visibleNavItems = computed(() =>
   })
 );
 
+function isNavActive(item) {
+  if (route.path === item.to) return true;
+  return item.to !== '/admin' && route.path.startsWith(item.to + '/');
+}
+
 const currentPageTitle = computed(() => {
-  const matched = visibleNavItems.value.find((n) => route.path.startsWith(n.to));
+  const matched = visibleNavItems.value.find((n) => isNavActive(n));
   return matched ? (matched.label || t(matched.labelKey)) : tenantStore.branding.companyName;
 });
 
@@ -141,7 +147,7 @@ watch(
           @click="mobileMenuOpen = false"
           class="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap"
           :class="
-            route.path === item.to
+            isNavActive(item)
               ? 'bg-neutral-950 text-amber-300 dark:bg-amber-400 dark:text-neutral-950'
               : 'text-neutral-800 hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-800 dark:hover:text-white'
           "
