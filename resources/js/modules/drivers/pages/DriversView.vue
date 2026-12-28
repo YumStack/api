@@ -835,19 +835,19 @@ onBeforeUnmount(() => {
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Profile Image</label>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Profile Photo</label>
             <input type="file" accept="image/*" @change="setFile('profileImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Car Image</label>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Vehicle Photo</label>
             <input type="file" accept="image/*" @change="setFile('carImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Driver License Image</label>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Driving License</label>
             <input type="file" accept="image/*" @change="setFile('driverLicenseImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Livre Image</label>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Vehicle Registration (Libre)</label>
             <input type="file" accept="image/*" @change="setFile('libreImage', $event)" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
           </div>
           <div>
