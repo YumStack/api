@@ -334,6 +334,7 @@ watch(
           { key: 'users', label: 'Users' },
           { key: 'rbac', label: t('settings.rbac') },
           { key: 'audit', label: t('settings.auditLogs') },
+          { key: 'backups', label: 'Backups' },
         ]"
         :key="tab.key"
         type="button"
@@ -695,6 +696,21 @@ watch(
     </div>
 
     <!-- Audit Logs -->
+    <div v-if="activeTab === 'backups'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
+      <div class="max-w-2xl space-y-4">
+        <div>
+          <h3 class="text-sm font-bold text-neutral-900 dark:text-neutral-100">Database & Google Drive Backups</h3>
+          <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Connect Google Drive and manage database backups/restores.</p>
+        </div>
+        <RouterLink
+          to="/settings/backups"
+          class="inline-flex items-center rounded-lg bg-neutral-950 px-4 py-2 text-xs font-bold text-amber-300 hover:bg-neutral-800 dark:bg-amber-400 dark:text-neutral-950"
+        >
+          Open Backup Settings
+        </RouterLink>
+      </div>
+    </div>
+
     <div v-if="activeTab === 'audit'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
       <h2 class="mb-4 font-display text-sm font-bold text-neutral-950 dark:text-white">{{ t('settings.auditLogs') }}</h2>
       <div class="divide-y divide-neutral-200 dark:divide-neutral-800">
