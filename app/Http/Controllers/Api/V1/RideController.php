@@ -244,7 +244,8 @@ class RideController extends Controller
                 // expire stale offers and cancel it before checking for conflicts.
                 $cancelledRideIds = DispatchController::cancelUnansweredRides(
                     Ride::where('passenger_phone', $phone),
-                    $clock
+                    $clock,
+                    true
                 );
 
                 // A passenger cannot have two active rides at once. Locking the

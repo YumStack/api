@@ -286,10 +286,12 @@ class DispatchController extends Controller
      * @param  \Illuminate\Database\Eloquent\Builder<Ride>  $query
      * @return array<int,string> Cancelled ride IDs
      */
-    public static function cancelUnansweredRides($query, Carbon $now): array
+    public static function cancelUnansweredRides($query, Carbon $now, bool $cancelWhenOffersExpired = false): array
     {
-        $expirySeconds = max(5, (int) config('services.dispatch.offer_expiry_seconds', 60));
-        $cutoff = $now->copy()->subSeconds($expirySeconds);
+        $offerExpirySeconds = max(5, (int) config('services.dispatch.offer_expiry_seconds', 60));
+        // Dispatch session window: allow offer retries within 180s before auto-cancelling the ride.
+        $sessionSeconds = max($offerExpirySeconds, (int) config('services.dispatch.session_seconds', 180));
+        $sessionCutoff = $now->copy()->subSeconds($sessionSeconds);
         $cancelled = [];
 
         $rides = $query->whereIn('status', ['pending', 'searching'])
@@ -315,13 +317,25 @@ class DispatchController extends Controller
             $hasLiveOffer = RideDispatchOffer::where('ride_id', $ride->id)
                 ->whereIn('status', ['pending', 'accepted'])
                 ->exists();
-            $hasRejectedOffer = RideDispatchOffer::where('ride_id', $ride->id)
-                ->where('status', 'rejected')
-                ->exists();
             $createdAt = $ride->created_at ? Carbon::parse($ride->created_at) : null;
-            $timedOut = $staleOffers->isNotEmpty()
-                || $hasRejectedOffer
-                || ($createdAt !== null && $createdAt->lte($cutoff));
+            $sessionExpired = $createdAt !== null && $createdAt->lte($sessionCutoff);
+            $hasAnyOffer = RideDispatchOffer::where('ride_id', $ride->id)->exists();
+
+            // Expire individual offers at 60s, but do NOT auto-cancel the ride while the
+            // 180s dispatch session is still active (dispatcher may retry). Auto-cancel only
+            // after the session window passes with no accepted/live offer.
+            $timedOut = $sessionExpired && ! $hasLiveOffer;
+
+            // No-offer stale booking (never dispatched / abandoned) past session window.
+            if (! $timedOut && ! $hasAnyOffer && $sessionExpired) {
+                $timedOut = true;
+            }
+
+            // For new-booking duplicate checks: an unanswered ride whose offers all expired
+            // should not block creating a fresh booking.
+            if (! $timedOut && $cancelWhenOffersExpired && ! $hasLiveOffer && $hasAnyOffer) {
+                $timedOut = true;
+            }
 
             if ($hasLiveOffer || ! $timedOut) {
                 continue;

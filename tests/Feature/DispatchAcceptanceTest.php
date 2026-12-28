@@ -364,7 +364,7 @@ class DispatchAcceptanceTest extends TestCase
         $this->assertSame('expired', RideDispatchOffer::where('ride_id', $ride->id)->value('status'));
     }
 
-    public function test_dispatch_status_cancels_ride_after_all_offers_expire(): void
+    public function test_dispatch_status_expires_offers_but_keeps_ride_active_during_dispatch_session(): void
     {
         $this->seedCompany();
         $ride = $this->book();
@@ -374,10 +374,25 @@ class DispatchAcceptanceTest extends TestCase
         $this->staff();
         $this->getJson("/api/v1/rides/{$ride->id}/dispatch-status")
             ->assertOk()
+            ->assertJsonPath('data.status', 'pending');
+        $this->assertNull($ride->fresh()->driver_id);
+        $this->assertSame('expired', RideDispatchOffer::where('ride_id', $ride->id)->value('status'));
+    }
+
+    public function test_dispatch_status_cancels_ride_after_dispatch_session_window_expires(): void
+    {
+        $this->seedCompany();
+        $ride = $this->book();
+        \Illuminate\Support\Facades\DB::table('rides')->where('id', $ride->id)->update(['created_at' => now()->subSeconds(181), 'updated_at' => now()->subSeconds(181)]);
+        $d = $this->driver('stale-status-old');
+        $this->offer($ride, $d, now()->subSeconds(120));
+
+        $this->staff();
+        $this->getJson("/api/v1/rides/{$ride->id}/dispatch-status")
+            ->assertOk()
             ->assertJsonPath('data.status', 'cancelled');
         $this->assertNull($ride->fresh()->driver_id);
     }
-
     public function test_ineligible_driver_cannot_accept_even_with_a_pending_offer(): void
     {
         $this->seedCompany();
