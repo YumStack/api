@@ -6,6 +6,7 @@ import {
   BarChart3,
   Bell,
   Car,
+  Database,
   ChevronLeft,
   ChevronRight,
   LayoutDashboard,
@@ -56,6 +57,7 @@ const allNavItems = [
   { to: '/support', labelKey: 'nav.support', module: 'support', icon: LifeBuoy },
   { to: '/notifications', labelKey: 'nav.notifications', module: 'notifications', icon: Bell },
   { to: '/reports', labelKey: 'nav.reports', module: 'reports', icon: BarChart3 },
+  { to: '/settings/backups', label: 'Backups', labelKey: 'nav.backups', module: 'settings', icon: Database },
   { to: '/settings', labelKey: 'nav.settings', module: 'settings', icon: Settings },
 ];
 
@@ -69,7 +71,7 @@ const visibleNavItems = computed(() =>
 
 const currentPageTitle = computed(() => {
   const matched = visibleNavItems.value.find((n) => route.path.startsWith(n.to));
-  return matched ? t(matched.labelKey) : tenantStore.branding.companyName;
+  return matched ? (matched.label || t(matched.labelKey)) : tenantStore.branding.companyName;
 });
 
 function handleLocaleChange(event) {
@@ -145,7 +147,7 @@ watch(
           "
         >
           <component :is="item.icon" class="h-4 w-4 shrink-0" />
-          <span v-if="!sidebarCollapsed" class="truncate">{{ t(item.labelKey) }}</span>
+          <span v-if="!sidebarCollapsed" class="truncate">{{ item.label || t(item.labelKey) }}</span>
         </RouterLink>
       </nav>
 
