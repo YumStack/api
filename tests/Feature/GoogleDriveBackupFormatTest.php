@@ -22,6 +22,16 @@ class GoogleDriveBackupFormatTest extends TestCase
         $this->assertSame($sql, $this->decode('yeha_ride_backup_2026-12-28_10-00-00.sql', $sql));
     }
 
+    public function test_highly_compressed_sql_gz_backup_decodes(): void
+    {
+        $sql = "-- Yeha Ride SQL backup\nDROP TABLE IF EXISTS `users`;\nCREATE TABLE `users` (`id` varchar(255));\n"
+            . str_repeat("INSERT INTO `users` VALUES ('usr_1', 'Mekelle', 'sample payload');\n", 40);
+        $compressed = gzencode($sql, 9);
+
+        $this->assertSame($sql, $this->decode('yeha_ride_backup_2026-12-28_10-00-00.sql.gz', $compressed));
+        $this->assertLessThan(strlen($sql) / 3, strlen($compressed));
+    }
+
     public function test_legacy_encrypted_backup_still_decodes(): void
     {
         $key = config('app.key');

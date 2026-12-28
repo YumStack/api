@@ -10,6 +10,7 @@ class BackupSetting extends Model
         'is_enabled',
         'frequency',
         'retention_count',
+        'compression',
         'backup_folder_id',
     ];
 }

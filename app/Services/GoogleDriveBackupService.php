@@ -166,6 +166,10 @@ class GoogleDriveBackupService
         }
 
         $sqlPath = "{$storageDir}/{$filename}";
+        $gzPath = "{$sqlPath}.gz";
+        $outputFilename = $filename;
+        $outputPath = $sqlPath;
+        $mimeType = 'text/x-sql';
 
         try {
             $this->exportDatabase($sqlPath);
@@ -174,26 +178,39 @@ class GoogleDriveBackupService
                 throw new \RuntimeException('Database export produced an empty file.');
             }
 
-            $sqlContent = (string) file_get_contents($sqlPath);
-            $fileSize = filesize($sqlPath) ?: strlen($sqlContent);
+            if ($this->backupCompression() === 'gz') {
+                $gzData = gzencode((string) file_get_contents($sqlPath), 9);
+                if ($gzData === false) {
+                    throw new \RuntimeException('Failed to compress database export.');
+                }
+                if (file_put_contents($gzPath, $gzData) === false) {
+                    throw new \RuntimeException('Failed to write compressed backup file.');
+                }
+                $outputPath = $gzPath;
+                $outputFilename = basename($gzPath);
+                $mimeType = 'application/gzip';
+            }
+
+            $uploadContent = (string) file_get_contents($outputPath);
+            $fileSize = filesize($outputPath) ?: strlen($uploadContent);
 
             $folderId = $this->resolveFolderId();
             $fileMetadata = new DriveFile([
-                'name' => $filename,
+                'name' => $outputFilename,
             ]);
             if ($folderId) {
                 $fileMetadata->setParents([$folderId]);
             }
 
             $driveFile = $this->service->files->create($fileMetadata, [
-                'data' => $sqlContent,
-                'mimeType' => 'text/x-sql',
+                'data' => $uploadContent,
+                'mimeType' => $mimeType,
                 'uploadType' => 'multipart',
                 'fields' => 'id, name, size',
             ]);
 
             BackupHistory::create([
-                'filename' => $filename,
+                'filename' => $outputFilename,
                 'drive_file_id' => $driveFile->getId(),
                 'size_bytes' => $fileSize,
                 'status' => 'success',
@@ -206,14 +223,14 @@ class GoogleDriveBackupService
             return [
                 'success' => true,
                 'drive_file_id' => $driveFile->getId(),
-                'filename' => $filename,
+                'filename' => $outputFilename,
                 'size_bytes' => $fileSize,
             ];
         } catch (Throwable $e) {
             Log::error('Google Drive backup failed', ['error' => $e->getMessage()]);
             if (Schema::hasTable('backup_history')) {
                 BackupHistory::create([
-                    'filename' => $filename,
+                    'filename' => $outputFilename,
                     'size_bytes' => 0,
                     'status' => 'failed',
                     'error_message' => mb_substr($e->getMessage(), 0, 500),
@@ -224,6 +241,7 @@ class GoogleDriveBackupService
             return ['success' => false, 'error' => $e->getMessage()];
         } finally {
             @unlink($sqlPath);
+            @unlink($gzPath);
         }
     }
 
@@ -360,6 +378,17 @@ class GoogleDriveBackupService
         return $folderId ? (string) $folderId : null;
     }
 
+    protected function backupCompression(): string
+    {
+        $setting = Schema::hasTable('backup_settings') && Schema::hasColumn('backup_settings', 'compression')
+            ? BackupSetting::query()->first()
+            : null;
+
+        $compression = (string) ($setting?->compression ?: 'gz');
+
+        return in_array($compression, ['sql', 'gz'], true) ? $compression : 'gz';
+    }
+
     protected function decodeBackupPayload(string $filename, string $payload): string
     {
         // Legacy encrypted backups (.sql.gz.enc) remain restorable.
@@ -407,6 +436,7 @@ class GoogleDriveBackupService
     {
         $files = array_merge(
             glob($storageDir . DIRECTORY_SEPARATOR . 'yeha_ride_backup_*.sql') ?: [],
+            glob($storageDir . DIRECTORY_SEPARATOR . 'yeha_ride_backup_*.sql.gz') ?: [],
             glob($storageDir . DIRECTORY_SEPARATOR . 'yeha_ride_backup_*.sql.gz.enc') ?: []
         );
         if (count($files) <= 5) {

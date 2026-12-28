@@ -102,9 +102,15 @@ class BackupAdminTest extends TestCase
         $this->putJson('/api/v1/admin/backups/settings', [
             'is_enabled' => false,
             'frequency' => 'weekly',
+            'compression' => 'gz',
         ])->assertOk()
             ->assertJsonPath('data.is_enabled', false)
-            ->assertJsonPath('data.frequency', 'weekly');
+            ->assertJsonPath('data.frequency', 'weekly')
+            ->assertJsonPath('data.compression', 'gz');
+
+        $this->putJson('/api/v1/admin/backups/settings', ['compression' => 'sql'])
+            ->assertOk()
+            ->assertJsonPath('data.compression', 'sql');
 
         $this->postJson('/api/v1/admin/backups/trigger')
             ->assertOk()

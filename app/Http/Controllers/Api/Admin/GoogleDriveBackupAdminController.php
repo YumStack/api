@@ -20,6 +20,7 @@ class GoogleDriveBackupAdminController extends Controller
                 'is_enabled' => true,
                 'frequency' => 'hourly',
                 'retention_count' => 3,
+                'compression' => 'gz',
             ])
             : null;
 
@@ -42,6 +43,7 @@ class GoogleDriveBackupAdminController extends Controller
             'is_enabled' => 'boolean',
             'frequency' => 'string|in:everyMinute,everyTwoMinutes,hourly,daily,weekly',
             'retention_count' => 'integer|min:1|max:50',
+            'compression' => 'string|in:sql,gz',
             'backup_folder_id' => 'string|nullable',
         ]);
 
@@ -100,7 +102,11 @@ class GoogleDriveBackupAdminController extends Controller
             $backup = BackupHistory::findOrFail($id);
             $content = $backupService->downloadBackupFile($backup);
 
-            $contentType = str_ends_with($backup->filename, '.sql') ? 'application/sql' : 'application/octet-stream';
+            $contentType = match (true) {
+                str_ends_with($backup->filename, '.sql.gz') => 'application/gzip',
+                str_ends_with($backup->filename, '.sql') => 'application/sql',
+                default => 'application/octet-stream',
+            };
 
             return response($content, 200, [
                 'Content-Type' => $contentType,

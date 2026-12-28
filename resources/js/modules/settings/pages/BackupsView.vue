@@ -70,7 +70,18 @@
             <option value="weekly">Weekly (Sunday 2:00 AM)</option>
           </select>
           <p class="text-xs text-gray-500 mt-1">
-            Automatic backups run only when Automatic Backup is enabled. Backups are saved as plain .sql files on Google Drive.
+            Automatic backups run only when Automatic Backup is enabled.
+          </p>
+        </div>
+
+        <div>
+          <label class="block text-sm font-medium text-gray-700">SQL Backup Compression:</label>
+          <select v-model="settings.compression" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm p-2 border">
+            <option value="gz">High Compression (.sql.gz, gzip level 9) - Recommended</option>
+            <option value="sql">Uncompressed SQL (.sql, larger file)</option>
+          </select>
+          <p class="text-xs text-gray-500 mt-1">
+            High compression reduces Google Drive upload size by up to 85-90%. Restore downloads are decompressed automatically; downloads can be imported directly into phpMyAdmin.
           </p>
         </div>
 
@@ -210,6 +221,7 @@ const settings = ref({
   is_enabled: true,
   frequency: 'hourly',
   retention_count: 3,
+  compression: 'gz',
   backup_folder_id: ''
 })
 const loading = ref(false)
@@ -236,6 +248,7 @@ const fetchData = async () => {
       settings.value = {
         ...settings.value,
         ...data.settings,
+        compression: data.settings.compression || 'gz',
         backup_folder_id: data.settings.backup_folder_id || ''
       }
     }
@@ -282,7 +295,7 @@ const downloadBackup = async (id) => {
     const response = await httpClient.get(`/admin/backups/download/${id}`, { responseType: 'blob' })
     const disposition = response.headers['content-disposition'] || ''
     const match = disposition.match(/filename="?([^";]+)"?/i)
-    const filename = match ? match[1] : `yeha_ride_backup_${id}.sql`
+    const filename = match ? match[1] : `yeha_ride_backup_${id}.${settings.value.compression === 'sql' ? 'sql' : 'sql.gz'}`
     const url = URL.createObjectURL(new Blob([response.data]))
     const link = document.createElement('a')
     link.href = url
