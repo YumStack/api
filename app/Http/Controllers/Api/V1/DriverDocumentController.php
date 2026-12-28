@@ -51,12 +51,14 @@ class DriverDocumentController extends Controller
         DriverDocumentStorageService $storage,
     ): StreamedResponse|Response {
         $record = Driver::findOrFail($driver);
-        $category = $storage->categoryForFilename($record, basename($filename));
+        // Signature middleware already authorized this request; allow private
+        // document categories so admin previews can render in <img>/<iframe>.
+        $category = $storage->categoryForFilename($record, basename($filename), true);
         if ($category === null) {
             abort(404);
         }
 
-        return $this->respond($storage->readDocument($record, $category), false);
+        return $this->respond($storage->readDocument($record, $category, false, false), false);
     }
 
     private function respond(?array $doc, bool $download): StreamedResponse|Response

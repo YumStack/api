@@ -725,19 +725,23 @@ class DriverDocumentStorageService
      * existing image widgets (driver app, passenger app, admin) keep working
      * without exposing any file on the public disk.
      */
-    public function signedUrl(Driver $driver, string $category): ?string
+    public function signedUrl(Driver $driver, string $category, bool $allowPrivate = false): ?string
     {
         if (! isset(self::CATEGORIES[$category])) {
             return null;
         }
-        [$column, $base, $canonicalExt] = self::CATEGORIES[$category];
-        $doc = $this->readDocument($driver, $category, false, true);
+        [$column, $base, $canonicalExt, $isPrivate] = self::CATEGORIES[$category];
+        if ($isPrivate && ! $allowPrivate) {
+            return null;
+        }
+        $doc = $this->readDocument($driver, $category, false, false);
         if ($doc === null) {
             return null;
         }
         // Use a stable canonical filename so pending/temp and promoted files
         // both resolve through the same signed route.
-        $filename = $base.'.'.$canonicalExt;
+        $ext = $doc['mime'] === 'application/pdf' ? 'pdf' : $canonicalExt;
+        $filename = $base.'.'.$ext;
 
         try {
             return \Illuminate\Support\Facades\URL::temporarySignedRoute(
@@ -753,12 +757,14 @@ class DriverDocumentStorageService
 
     /**
      * Maps a signed URL filename back to its category for this driver.
+     * Signed routes are authorization-bearing, so private categories may be
+     * resolved when the request signature is valid.
      */
-    public function categoryForFilename(Driver $driver, string $filename): ?string
+    public function categoryForFilename(Driver $driver, string $filename, bool $allowPrivate = false): ?string
     {
         $metadata = is_array($driver->document_metadata) ? $driver->document_metadata : [];
         foreach (self::CATEGORIES as $category => [$column, $base, $canonicalExt, $isPrivate]) {
-            if ($isPrivate) {
+            if ($isPrivate && ! $allowPrivate) {
                 continue;
             }
             $entry = $metadata[$category] ?? null;
@@ -767,6 +773,7 @@ class DriverDocumentStorageService
                 $base.'.jpg',
                 $base.'.webp',
                 $base.'.png',
+                $base.'.pdf',
                 is_array($entry) ? ($entry['filename'] ?? null) : null,
                 is_string($driver->{$column} ?? null) ? basename($driver->{$column}) : null,
             ]);

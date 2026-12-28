@@ -27,6 +27,20 @@ const createOpen = ref(false);
 const editing = ref(false);
 const editForm = ref({});
 const imagePreview = ref('');
+const previewTitle = ref('');
+const approvalCategory = ref('economy');
+const rejectionReason = ref('');
+const correctionNote = ref('');
+const requestedDocs = ref([]);
+const docOptions = [
+  { value: 'profileImage', label: 'Profile photo' },
+  { value: 'nationalIdFrontImage', label: 'National ID front' },
+  { value: 'nationalIdBackImage', label: 'National ID back' },
+  { value: 'driverLicenseImage', label: 'Driving license front' },
+  { value: 'driverLicenseBackImage', label: 'Driving license back' },
+  { value: 'libreImage', label: 'Vehicle registration document' },
+  { value: 'carImage', label: 'Vehicle photo' },
+];
 const mapDriver = ref(null);
 const serviceTypeOptions = [
   { value: 'ride', label: 'Ride' },
@@ -48,6 +62,7 @@ const newDriver = ref({
   profileImage: null,
   carImage: null,
   driverLicenseImage: null,
+  driverLicenseBackImage: null,
   libreImage: null,
   nationalIdFrontImage: null,
   nationalIdBackImage: null,
@@ -353,26 +368,71 @@ async function handleCreateDriver() {
   toastStore.push({ title: created.name, description: t('drivers.registerDriver'), variant: 'success' });
 }
 
+function isPdf(url) {
+  return typeof url === 'string' && (url.toLowerCase().includes('.pdf') || url.toLowerCase().includes('application/pdf'));
+}
+function openPreview(url, title = 'Document') {
+  if (!url) return;
+  previewTitle.value = title;
+  imagePreview.value = url;
+}
+function driverServiceTypes(driver) {
+  return Array.isArray(driver?.serviceTypes) ? driver.serviceTypes : [];
+}
+function isRideDriver(driver) { return driverServiceTypes(driver).includes('ride'); }
+function isDeliveryOnly(driver) { const t = driverServiceTypes(driver); return t.includes('delivery') && !t.includes('ride'); }
+
 async function handleVerification(drv, status) {
   try {
-    const updated = await driverService.updateVerification(drv.id, status);
+    const payload = { verificationStatus: status };
+    if (status === 'approved') {
+      if (isRideDriver(drv)) {
+        if (!approvalCategory.value || approvalCategory.value === 'xl') {
+          toastStore.push({ title: 'Ride category required', description: 'Select Economy, Comfort, or Electric. Yeha XL is coming soon.', variant: 'warning' });
+          return;
+        }
+        payload.approvedRideCategory = approvalCategory.value;
+      }
+    }
+    if (status === 'rejected') {
+      if (!rejectionReason.value.trim()) {
+        toastStore.push({ title: 'Reason required', description: 'Enter a rejection reason before rejecting.', variant: 'warning' });
+        return;
+      }
+      payload.reason = rejectionReason.value.trim();
+    }
+    if (status === 'pending') {
+      payload.verificationNote = correctionNote.value.trim();
+      payload.requestedDocumentCategories = [...requestedDocs.value];
+      if (!payload.verificationNote && payload.requestedDocumentCategories.length === 0) {
+        toastStore.push({ title: 'Correction details required', description: 'Add a note or select documents to replace.', variant: 'warning' });
+        return;
+      }
+    }
+    const updated = await driverService.updateVerification(drv.id, payload);
     const idx = drivers.value.findIndex((d) => d.id === updated.id);
     if (idx !== -1) drivers.value[idx] = updated;
-    selectedDriver.value = null;
+    selectedDriver.value = updated;
     editing.value = false;
     const msg = status === 'approved'
-      ? `${updated.name} approved. SMS notification sent.`
+      ? `${updated.name} approved. Documents were promoted and the driver was notified.`
       : status === 'rejected'
         ? `${updated.name} rejected.`
-        : `${updated.name} suspended.`;
+        : status === 'pending'
+          ? `${updated.name} was asked to correct documents.`
+          : `${updated.name} suspended.`;
     toastStore.push({ title: status === 'approved' ? 'Driver Approved' : 'Driver Updated', description: msg, variant: status === 'approved' ? 'success' : 'info' });
   } catch (e) {
-    toastStore.push({ title: 'Action failed', description: e?.message || 'Please try again.', variant: 'error' });
+    toastStore.push({ title: 'Action failed', description: e?.response?.data?.message || e?.message || 'Please try again.', variant: 'error' });
   }
 }
 
 function startEdit(driver) {
   editing.value = true;
+  approvalCategory.value = driver.approvedRideCategory || 'economy';
+  rejectionReason.value = '';
+  correctionNote.value = driver.verificationNote || '';
+  requestedDocs.value = Array.isArray(driver.requestedDocumentCategories) ? [...driver.requestedDocumentCategories] : [];
   editForm.value = {
     firstName: driver.firstName || driver.name?.split(' ')?.[0] || '',
     lastName: driver.lastName || driver.name?.split(' ').slice(1).join(' ') || '',
@@ -592,26 +652,50 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="grid grid-cols-2 gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">First name</div><div class="mt-1 font-semibold">{{ selectedDriver.firstName || selectedDriver.name?.split(' ')?.[0] || '-' }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Last name</div><div class="mt-1 font-semibold">{{ selectedDriver.lastName || selectedDriver.name?.split(' ').slice(1).join(' ') || '-' }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Phone</div><div class="mt-1 font-semibold">{{ selectedDriver.phone || '-' }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Email</div><div class="mt-1 font-semibold">{{ selectedDriver.email || 'Optional / not provided' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Status</div><div class="mt-1"><StatusLabel :status="selectedDriver.verificationStatus || 'pending'" /></div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Availability</div><div class="mt-1 font-semibold capitalize">{{ statusOf(selectedDriver) === 'on_trip' ? 'On Trip' : (statusOf(selectedDriver) || 'offline') }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Vehicle</div><div class="mt-1 font-semibold">{{ selectedDriver.vehicleModel || '-' }} <span v-if="selectedDriver.vehicleColor">({{ selectedDriver.vehicleColor }})</span></div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Plate number</div><div class="mt-1 font-semibold">{{ selectedDriver.plateNumber || '-' }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Vehicle type</div><div class="mt-1 font-semibold">{{ selectedDriver.vehicleType || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">License No.</div><div class="mt-1 font-semibold">{{ selectedDriver.drivingLicenseNumber || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Service Types</div><div class="mt-1 font-semibold">{{ (selectedDriver.serviceTypes || []).join(', ') || '-' }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Approved ride category</div><div class="mt-1 font-semibold">{{ selectedDriver.approvedRideCategory ? selectedDriver.approvedRideCategory.toUpperCase() : (isDeliveryOnly(selectedDriver) ? 'DELIVERY (motorcycle)' : '-') }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Trips</div><div class="mt-1 font-bold tabular-nums">{{ Number(selectedDriver.totalTrips || 0) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Total Distance (km)</div><div class="mt-1 font-bold tabular-nums">{{ Number(selectedDriver.totalDistanceKm || 0).toFixed(2) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Driver Earnings</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(Number(selectedDriver.driverEarnings || 0), tenantStore.branding.currency) }}</div></div>
-          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Company Earnings</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(Number(selectedDriver.companyEarnings || 0), tenantStore.branding.currency) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">{{ t('drivers.wallet') }}</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(Number(selectedDriver.walletBalance || 0), tenantStore.branding.currency) }}</div></div>
+          <div v-if="selectedDriver.verificationNote" class="col-span-2 rounded-lg bg-amber-50 p-3 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><div class="text-xs font-semibold">Admin note / requested correction</div><div class="mt-1">{{ selectedDriver.verificationNote }}</div></div>
         </div>
 
         <div>
           <h4 class="font-display text-xs font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-200">Documents / Images</h4>
           <div class="mt-2 grid grid-cols-2 gap-3">
-            <button v-if="selectedDriver.avatarUrl" type="button" @click="imagePreview = selectedDriver.avatarUrl" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.avatarUrl" class="h-24 w-full object-cover rounded mb-1" /><span>Profile</span></button>
-            <button v-if="selectedDriver.carImage" type="button" @click="imagePreview = selectedDriver.carImage" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.carImage" class="h-24 w-full object-cover rounded mb-1" /><span>Car</span></button>
-            <button v-if="selectedDriver.driverLicenseImage" type="button" @click="imagePreview = selectedDriver.driverLicenseImage" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.driverLicenseImage" class="h-24 w-full object-cover rounded mb-1" /><span>Driver License</span></button>
-            <button v-if="selectedDriver.libreImage" type="button" @click="imagePreview = selectedDriver.libreImage" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.libreImage" class="h-24 w-full object-cover rounded mb-1" /><span>Livre</span></button>
-            <button v-if="selectedDriver.nationalIdFrontImage" type="button" @click="imagePreview = selectedDriver.nationalIdFrontImage" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.nationalIdFrontImage" class="h-24 w-full object-cover rounded mb-1" /><span>National ID Front</span></button>
-            <button v-if="selectedDriver.nationalIdBackImage" type="button" @click="imagePreview = selectedDriver.nationalIdBackImage" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800"><img :src="selectedDriver.nationalIdBackImage" class="h-24 w-full object-cover rounded mb-1" /><span>National ID Back</span></button>
+            <template v-for="doc in [
+              {key:'avatarUrl', label:'Profile photo'},
+              {key:'nationalIdFrontImage', label:'National ID front'},
+              {key:'nationalIdBackImage', label:'National ID back'},
+              {key:'driverLicenseImage', label:'Driving license front'},
+              {key:'driverLicenseBackImage', label:'Driving license back'},
+              {key:'libreImage', label:'Vehicle registration document'},
+              {key:'carImage', label:'Vehicle photo'},
+            ]" :key="doc.key">
+              <button v-if="selectedDriver[doc.key]" type="button" @click="openPreview(selectedDriver[doc.key], doc.label)" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800">
+                <img v-if="!isPdf(selectedDriver[doc.key])" :src="selectedDriver[doc.key]" class="h-24 w-full object-cover rounded mb-1" />
+                <div v-else class="mb-1 flex h-24 w-full items-center justify-center rounded bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
+                  <span class="font-semibold">PDF document</span>
+                </div>
+                <span class="font-semibold">{{ doc.label }}</span>
+                <span class="mt-1 block text-[11px] text-neutral-500">{{ isPdf(selectedDriver[doc.key]) ? 'Open PDF' : 'Preview image' }}</span>
+              </button>
+              <div v-else class="rounded-lg border border-dashed border-neutral-300 p-3 text-xs text-neutral-500 dark:border-neutral-700">
+                <div class="font-semibold text-neutral-700 dark:text-neutral-300">{{ doc.label }}</div>
+                <div class="mt-1">Not uploaded</div>
+              </div>
+            </template>
           </div>
         </div>
 
@@ -632,31 +716,43 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div v-if="authStore.can('drivers', 'approve')" class="space-y-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
+          <h4 class="font-bold text-neutral-950 dark:text-white">Approval decision</h4>
+          <div v-if="isRideDriver(selectedDriver)" class="space-y-1">
+            <label class="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">Ride category (required for ride approval)</label>
+            <select v-model="approvalCategory" class="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950">
+              <option value="economy">Yeha Economy</option>
+              <option value="comfort">Yeha Comfort</option>
+              <option value="electric">Yeha Electric</option>
+              <option value="xl" disabled>Yeha XL ? Coming Soon (disabled)</option>
+            </select>
+          </div>
+          <div v-else-if="isDeliveryOnly(selectedDriver)" class="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+            Delivery driver: motorcycle service type. No ride category selection required.
+          </div>
+          <div class="space-y-1">
+            <label class="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">Rejection reason (required when rejecting)</label>
+            <textarea v-model="rejectionReason" rows="2" class="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950" placeholder="Reason for rejection"></textarea>
+          </div>
+          <div class="space-y-2">
+            <label class="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">Request document correction / replacement</label>
+            <textarea v-model="correctionNote" rows="2" class="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950" placeholder="Explain what needs to be corrected"></textarea>
+            <div class="grid grid-cols-2 gap-2">
+              <label v-for="opt in docOptions" :key="opt.value" class="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300">
+                <input type="checkbox" :value="opt.value" v-model="requestedDocs" />
+                <span>{{ opt.label }}</span>
+              </label>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+            <button v-if="selectedDriver.verificationStatus !== 'approved'" type="button" @click="handleVerification(selectedDriver, 'approved')" class="min-w-[110px] rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800">{{ t('app.approve') }}</button>
+            <button v-if="selectedDriver.verificationStatus !== 'rejected'" type="button" @click="handleVerification(selectedDriver, 'rejected')" class="min-w-[110px] rounded-lg border border-red-400 px-4 py-2 text-xs font-bold text-red-800 hover:bg-red-50 dark:border-red-700 dark:text-red-300">{{ t('app.reject') }}</button>
+            <button type="button" @click="handleVerification(selectedDriver, 'pending')" class="min-w-[110px] rounded-lg border border-amber-400 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-50 dark:border-amber-500 dark:text-amber-300">Request correction</button>
+            <button v-if="selectedDriver.verificationStatus !== 'suspended'" type="button" @click="handleVerification(selectedDriver, 'suspended')" class="min-w-[110px] rounded-lg border border-neutral-400 px-4 py-2 text-xs font-bold text-neutral-900 hover:bg-neutral-100 dark:border-neutral-600 dark:text-white">{{ t('app.suspend') }}</button>
+          </div>
+        </div>
+
         <div class="flex flex-wrap gap-2 border-t border-neutral-200 pt-4 dark:border-neutral-800">
-          <button
-            v-if="authStore.can('drivers', 'approve') && selectedDriver.verificationStatus !== 'approved'"
-            type="button"
-            @click="handleVerification(selectedDriver, 'approved')"
-            class="min-w-[110px] rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800"
-          >{{ t('app.approve') }}</button>
-          <button
-            v-if="authStore.can('drivers', 'approve') && selectedDriver.verificationStatus !== 'rejected'"
-            type="button"
-            @click="handleVerification(selectedDriver, 'rejected')"
-            class="min-w-[110px] rounded-lg border border-red-400 px-4 py-2 text-xs font-bold text-red-800 hover:bg-red-50 dark:border-red-700 dark:text-red-300"
-          >{{ t('app.reject') }}</button>
-          <button
-            v-if="authStore.can('drivers', 'approve') && selectedDriver.verificationStatus !== 'suspended'"
-            type="button"
-            @click="handleVerification(selectedDriver, 'suspended')"
-            class="min-w-[110px] rounded-lg border border-amber-400 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-50 dark:border-amber-500 dark:text-amber-300"
-          >{{ t('app.suspend') }}</button>
-          <button
-            v-if="authStore.can('drivers', 'approve') && selectedDriver.verificationStatus !== 'pending'"
-            type="button"
-            @click="handleVerification(selectedDriver, 'pending')"
-            class="min-w-[110px] rounded-lg border border-neutral-400 px-4 py-2 text-xs font-bold text-neutral-900 hover:bg-neutral-100 dark:border-neutral-600 dark:text-white"
-          >Pending</button>
           <button type="button" @click="startEdit(selectedDriver)" class="min-w-[110px] rounded-lg border border-sky-400 px-4 py-2 text-xs font-bold text-sky-800 hover:bg-sky-50 dark:text-sky-300">Edit</button>
           <button type="button" @click="deleteDriver(selectedDriver)" class="min-w-[110px] rounded-lg bg-red-700 px-4 py-2 text-xs font-bold text-white hover:bg-red-800">Delete</button>
         </div>
@@ -775,10 +871,17 @@ onBeforeUnmount(() => {
       </template>
     </SlideDrawer>
 
-    <div v-if="imagePreview" class="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4" @click.self="imagePreview = ''">
+    <div v-if="imagePreview" class="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4" @click.self="imagePreview = ''; previewTitle = ''">
       <div class="relative max-h-[90vh] max-w-5xl w-full">
-        <button type="button" class="absolute right-2 top-2 rounded-lg bg-white/90 px-3 py-1.5 text-xs font-bold text-neutral-900" @click="imagePreview = ''">Close</button>
-        <img :src="imagePreview" alt="Preview" class="max-h-[90vh] w-full rounded-xl object-contain bg-white" />
+        <div class="mb-2 flex items-center justify-between gap-3 text-white">
+          <div class="text-sm font-semibold">{{ previewTitle || 'Document preview' }}</div>
+          <div class="flex gap-2">
+            <a :href="imagePreview" target="_blank" rel="noopener" class="rounded-lg bg-white/90 px-3 py-1.5 text-xs font-bold text-neutral-900">Open</a>
+            <button type="button" class="rounded-lg bg-white/90 px-3 py-1.5 text-xs font-bold text-neutral-900" @click="imagePreview = ''; previewTitle = ''">Close</button>
+          </div>
+        </div>
+        <iframe v-if="isPdf(imagePreview)" :src="imagePreview" class="h-[85vh] w-full rounded-xl bg-white"></iframe>
+        <img v-else :src="imagePreview" alt="Preview" class="max-h-[85vh] w-full rounded-xl object-contain bg-white" />
       </div>
     </div>
 

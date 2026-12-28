@@ -166,6 +166,117 @@ class DriverController extends Controller
     }
 
 
+    private function missingApprovalRequirements(Driver $driver): array
+    {
+        $missing = [];
+        foreach ([
+            'first_name' => 'first name',
+            'last_name' => 'last name',
+            'phone' => 'phone number',
+            'vehicle_model' => 'vehicle model',
+            'plate_number' => 'plate number',
+            'driving_license_number' => 'driving license number',
+        ] as $field => $label) {
+            if (trim((string) ($driver->{$field} ?? '')) === '') {
+                $missing[] = $label;
+            }
+        }
+
+        $serviceTypes = array_values(array_filter((array) ($driver->service_types ?? [])));
+        if (empty($serviceTypes)) {
+            $missing[] = 'service type';
+        }
+
+        $requiredDocs = [
+            'avatar_url' => 'profile photo',
+            'national_id_front_image' => 'national ID front',
+            'national_id_back_image' => 'national ID back',
+            'driver_license_image' => 'driving license front',
+            'driver_license_back_image' => 'driving license back',
+            'libre_image' => 'vehicle registration document',
+            'car_image' => 'vehicle photo',
+        ];
+
+        $hasUpload = function (string $category) use ($driver): bool {
+            return \App\Models\DriverUpload::query()
+                ->where('used_by_driver_id', $driver->id)
+                ->where('category', $category)
+                ->exists();
+        };
+
+        foreach ($requiredDocs as $column => $label) {
+            $path = $driver->{$column};
+            $hasPath = is_string($path) && trim($path) !== '';
+            $category = match ($column) {
+                'avatar_url' => 'profileImage',
+                'national_id_front_image' => 'nationalIdFrontImage',
+                'national_id_back_image' => 'nationalIdBackImage',
+                'driver_license_image' => 'driverLicenseImage',
+                'driver_license_back_image' => 'driverLicenseBackImage',
+                'libre_image' => 'libreImage',
+                'car_image' => 'carImage',
+                default => null,
+            };
+            if (! $hasPath && ! ($category && $hasUpload($category))) {
+                $missing[] = $label;
+            }
+        }
+
+        return $missing;
+    }
+
+    private function notifyDriverVerificationChange(Driver $driver, string $status, string $previousStatus, string $note = ''): void
+    {
+        $name = trim(($driver->first_name ?? '').' '.($driver->last_name ?? '')) ?: ($driver->name ?: 'Driver');
+
+        if ($status === 'approved' && $previousStatus !== 'approved') {
+            $category = $driver->approved_ride_category ? strtoupper((string) $driver->approved_ride_category) : null;
+            $serviceTypes = array_values(array_filter((array) ($driver->service_types ?? [])));
+            $serviceLabel = in_array('ride', $serviceTypes, true)
+                ? ($category ? "Ride ({$category})" : 'Ride')
+                : (in_array('delivery', $serviceTypes, true) ? 'Delivery' : 'Driver');
+            $message = "Hello {$name}, your Yeha Ride registration is approved for {$serviceLabel}. You can go online manually when ready.";
+            app(SmsEthiopiaService::class)->send((string) $driver->phone, $message);
+            $this->storeDriverNotification($driver, 'Registration approved', $message, 'system', 'success');
+            return;
+        }
+
+        if ($status === 'rejected') {
+            $message = "Hello {$name}, your Yeha Ride registration was not approved." . ($note !== '' ? " Reason: {$note}" : '');
+            app(SmsEthiopiaService::class)->send((string) $driver->phone, $message);
+            $this->storeDriverNotification($driver, 'Registration rejected', $message, 'system', 'warning');
+            return;
+        }
+
+        if ($status === 'pending' && $note !== '') {
+            $message = "Hello {$name}, please update your Yeha Ride registration documents. {$note}";
+            app(SmsEthiopiaService::class)->send((string) $driver->phone, $message);
+            $this->storeDriverNotification($driver, 'Document update requested', $message, 'system', 'info');
+        }
+    }
+
+    private function storeDriverNotification(Driver $driver, string $title, string $body, string $category, string $type): void
+    {
+        try {
+            if (! \Illuminate\Support\Facades\Schema::hasTable('driver_notifications')) {
+                return;
+            }
+            \App\Models\DriverNotification::create([
+                'id' => 'ntf_'.Str::lower(Str::random(12)),
+                'driver_id' => $driver->id,
+                'company_id' => $driver->company_id,
+                'title' => $title,
+                'body' => $body,
+                'category' => $category,
+                'type' => $type,
+                'data' => ['verificationStatus' => $driver->verification_status],
+            ]);
+        } catch (\Throwable $e) {
+            // Notification must not block approval flow.
+            report($e);
+        }
+    }
+
     private function driverPayload(Driver $driver): array
     {
         $row = \App\Models\Ride::query()
@@ -208,18 +319,26 @@ class DriverController extends Controller
             $payload['locationRecord'] = null;
         }
 
-        // Never expose private storage paths. Serve photos via short-lived
-        // signed URLs; keep identity/licence docs available only through
-        // authenticated admin endpoints.
+        // Never expose private storage paths. Serve photos/docs via short-lived
+        // signed URLs for admin previews; identity/licence docs remain private.
         $storage = app(DriverDocumentStorageService::class);
         foreach (['avatarUrl' => 'profileImage', 'carImage' => 'carImage'] as $field => $category) {
-            $signed = $storage->signedUrl($driver, $category);
+            $signed = $storage->signedUrl($driver, $category, true);
             $payload[$field] = $signed ?: (is_string($payload[$field] ?? null) && str_starts_with($payload[$field], '/storage/') ? $payload[$field] : null);
         }
-        foreach (['driverLicenseImage', 'driverLicenseBackImage', 'libreImage', 'nationalIdFrontImage', 'nationalIdBackImage'] as $field) {
-            $payload[$field] = null;
-            $payload[$field.'Url'] = url('/api/v1/admin/drivers/'.$driver->id.'/documents/'.$field);
+        $docMap = [
+            'driverLicenseImage' => 'driverLicenseImage',
+            'driverLicenseBackImage' => 'driverLicenseBackImage',
+            'libreImage' => 'libreImage',
+            'nationalIdFrontImage' => 'nationalIdFrontImage',
+            'nationalIdBackImage' => 'nationalIdBackImage',
+        ];
+        foreach ($docMap as $field => $category) {
+            $payload[$field] = $storage->signedUrl($driver, $category, true);
+            $payload[$field.'Url'] = $payload[$field];
         }
+        $payload['profileImage'] = $payload['avatarUrl'] ?? null;
+        $payload['documentReview'] = is_array($driver->document_metadata) ? $driver->document_metadata : (object) [];
 
         return $payload;
     }
@@ -321,34 +440,81 @@ class DriverController extends Controller
     {
         $data = $request->validate([
             'verificationStatus' => ['required', 'in:approved,pending,rejected,suspended'],
+            'approvedRideCategory' => ['nullable', 'string', 'in:economy,comfort,electric,xl'],
+            'reason' => ['nullable', 'string', 'max:1000'],
+            'verificationNote' => ['nullable', 'string', 'max:1000'],
+            'requestedDocumentCategories' => ['nullable', 'array'],
+            'requestedDocumentCategories.*' => ['string', 'in:profileImage,nationalIdFrontImage,nationalIdBackImage,driverLicenseImage,driverLicenseBackImage,libreImage,carImage'],
         ]);
 
         $driver = Driver::findOrFail($id);
         $previousStatus = $driver->verification_status;
-        $driver->verification_status = $data['verificationStatus'];
+        $nextStatus = $data['verificationStatus'];
+        $serviceTypes = array_values(array_filter((array) ($driver->service_types ?? [])));
+        $isRideDriver = in_array('ride', $serviceTypes, true);
+        $isDeliveryOnly = ! $isRideDriver && in_array('delivery', $serviceTypes, true);
+        $note = trim((string) ($data['verificationNote'] ?? $data['reason'] ?? ''));
+        $requestedChanges = $data['requestedDocumentCategories'] ?? null;
 
-        if (in_array($data['verificationStatus'], ['suspended', 'rejected'], true)) {
+        if ($nextStatus === 'approved') {
+            if ($isRideDriver) {
+                $category = $data['approvedRideCategory'] ?? $driver->approved_ride_category;
+                if (! $category) {
+                    return response()->json([
+                        'ok' => false,
+                        'message' => 'Select a ride category before approving a ride driver.',
+                    ], 422);
+                }
+                if ($category === 'xl') {
+                    return response()->json([
+                        'ok' => false,
+                        'message' => 'Yeha XL is coming soon and cannot be approved until activated.',
+                    ], 422);
+                }
+                $driver->approved_ride_category = $category;
+            } elseif ($isDeliveryOnly) {
+                // Delivery drivers do not get a ride category.
+                $driver->approved_ride_category = null;
+            }
+
+            $missing = $this->missingApprovalRequirements($driver);
+            if (! empty($missing)) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Cannot approve driver until required information and documents are complete.',
+                    'missing' => $missing,
+                ], 422);
+            }
+        }
+
+        $driver->verification_status = $nextStatus;
+        $driver->verification_note = $note !== '' ? $note : null;
+        $driver->requested_document_categories = $requestedChanges;
+        if ($nextStatus === 'approved') {
+            $driver->verified_at = now();
+            $driver->availability = 'offline'; // driver goes online manually
+        }
+        if (in_array($nextStatus, ['suspended', 'rejected'], true)) {
             $driver->availability = 'offline';
+        }
+        if ($nextStatus === 'pending') {
+            // Keep current availability as-is/offline; requested-correction state.
+            if ($driver->availability !== 'offline') {
+                $driver->availability = 'offline';
+            }
         }
 
         $driver->save();
         $driver = $driver->fresh();
 
-        if ($data['verificationStatus'] === 'approved') {
+        if ($nextStatus === 'approved') {
             // Promote temp uploads into permanent private storage only after
             // admin approval. The promotion is idempotent and transaction-safe.
             app(DriverDocumentStorageService::class)->promoteApproved($driver);
             $driver = $driver->fresh();
         }
 
-        if ($data['verificationStatus'] === 'approved' && $previousStatus !== 'approved') {
-            $fullName = trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? ''));
-            if ($fullName === '') {
-                $fullName = $driver->name ?: 'Driver';
-            }
-            $message = "Hello {$fullName}, your Yeha Ride registration is approved. You can start driving now.";
-            app(SmsEthiopiaService::class)->send((string) $driver->phone, $message);
-        }
+        $this->notifyDriverVerificationChange($driver, $nextStatus, $previousStatus, $note);
 
         return response()->json($this->driverPayload($driver));
     }
