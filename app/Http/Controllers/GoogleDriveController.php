@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
+use App\Models\GoogleDriveToken;
 use Google\Client;
 use Google\Service\Drive;
-use App\Models\GoogleDriveToken;
+use Google\Service\Oauth2;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Throwable;
 
 class GoogleDriveController extends Controller
 {
@@ -26,6 +29,7 @@ class GoogleDriveController extends Controller
         $client->setClientSecret($clientSecret);
         $client->setRedirectUri($redirect);
         $client->addScope(Drive::DRIVE_FILE);
+        $client->addScope(Oauth2::USERINFO_EMAIL);
         $client->setAccessType('offline');
         $client->setPrompt('consent');
 
@@ -37,12 +41,13 @@ class GoogleDriveController extends Controller
         try {
             $client = $this->makeClient();
             $state = Str::random(40);
-            session(['google_oauth_state' => $state]);
+            $request->session()->put('google_oauth_state', $state);
             $client->setState($state);
 
             return redirect()->away($client->createAuthUrl());
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             Log::error('Google Drive auth redirect failed', ['error' => $e->getMessage()]);
+
             return response('Google Drive connection failed: ' . $e->getMessage(), 500);
         }
     }
@@ -51,14 +56,22 @@ class GoogleDriveController extends Controller
     {
         try {
             $state = (string) $request->get('state', '');
-            $savedState = (string) session('google_oauth_state', '');
+            $savedState = (string) $request->session()->get('google_oauth_state', '');
 
-            if ($state === '' || $savedState === '' || !hash_equals($savedState, $state)) {
-                return response()->json(['error' => 'Invalid OAuth state security validation.'], 403);
+            if ($state === '' || $savedState === '' || ! hash_equals($savedState, $state)) {
+                return response()->json(['error' => 'Invalid OAuth state security validation. Please reconnect Google Drive.'], 403);
             }
 
-            if (!$request->has('code')) {
-                return response('Authentication failed: missing code.', 400);
+            if ($request->has('error')) {
+                return response('Google Drive connection cancelled: ' . (string) $request->get('error'), 400);
+            }
+
+            if (! $request->has('code')) {
+                return response('Authentication failed: missing authorization code.', 400);
+            }
+
+            if (! Schema::hasTable('google_drive_tokens')) {
+                return response('Google Drive sign-in completed, but the backup tables are missing. Run "php artisan migrate --force" on the server, then reconnect Google Drive.', 500);
             }
 
             $client = $this->makeClient();
@@ -66,21 +79,42 @@ class GoogleDriveController extends Controller
 
             if (isset($token['error'])) {
                 Log::warning('Google Drive OAuth token error', ['error' => $token['error']]);
+
                 return response('Authentication failed: ' . ($token['error_description'] ?? $token['error']), 400);
             }
 
-            $tokenRecord = GoogleDriveToken::query()->first() ?? new GoogleDriveToken();
-            $tokenRecord->access_token = $token['access_token'] ?? null;
-            $tokenRecord->refresh_token = $token['refresh_token'] ?? $tokenRecord->refresh_token;
-            $tokenRecord->expires_in = $token['expires_in'] ?? null;
-            $tokenRecord->expires_at = now()->addSeconds((int) ($token['expires_in'] ?? 0));
+            $email = null;
+            try {
+                $oauth2 = new Oauth2($client);
+                $email = $oauth2->userinfo->get()->getEmail();
+            } catch (Throwable $e) {
+                Log::info('Google Drive account email lookup skipped', ['error' => $e->getMessage()]);
+            }
+
+            $existing = GoogleDriveToken::query()->latest()->first();
+            $tokenRecord = $existing ?? new GoogleDriveToken();
+            $tokenRecord->access_token = (string) ($token['access_token'] ?? '');
+            $tokenRecord->refresh_token = ! empty($token['refresh_token'])
+                ? (string) $token['refresh_token']
+                : $tokenRecord->refresh_token;
+            $tokenRecord->expires_in = (int) ($token['expires_in'] ?? 3600);
+            $tokenRecord->expires_at = now()->addSeconds($tokenRecord->expires_in);
+            if ($email) {
+                $tokenRecord->account_email = $email;
+            }
             $tokenRecord->save();
 
-            session()->forget('google_oauth_state');
+            $request->session()->forget('google_oauth_state');
+
+            if (! $tokenRecord->refresh_token) {
+                return redirect('/settings/backups?google=reconnect')
+                    ->with('google_error', 'Google did not return a refresh token. Please disconnect the app in your Google account and reconnect.');
+            }
 
             return redirect('/settings/backups?google=connected');
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             Log::error('Google Drive auth callback failed', ['error' => $e->getMessage()]);
+
             return response('Google Drive callback failed: ' . $e->getMessage(), 500);
         }
     }

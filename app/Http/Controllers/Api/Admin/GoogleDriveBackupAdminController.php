@@ -4,39 +4,67 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\BackupHistory;
+use App\Models\BackupSetting;
 use App\Models\RestoreHistory;
 use App\Services\GoogleDriveBackupService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 class GoogleDriveBackupAdminController extends Controller
 {
-    public function index()
+    public function index(GoogleDriveBackupService $backupService)
     {
-        return [
-            'history' => BackupHistory::latest()->paginate(20),
-            'restore_history' => RestoreHistory::latest()->paginate(20),
-            'settings' => \App\Models\BackupSetting::firstOrCreate([], [
+        $settings = Schema::hasTable('backup_settings')
+            ? BackupSetting::firstOrCreate([], [
                 'is_enabled' => true,
                 'frequency' => 'hourly',
-                'retention_count' => 3
+                'retention_count' => 3,
             ])
+            : null;
+
+        return [
+            'history' => Schema::hasTable('backup_history') ? BackupHistory::latest()->paginate(20) : ['data' => []],
+            'restore_history' => Schema::hasTable('restore_history') ? RestoreHistory::latest()->paginate(20) : ['data' => []],
+            'settings' => $settings,
+            'google' => $backupService->diagnostics(),
         ];
+    }
+
+    public function googleStatus(GoogleDriveBackupService $backupService)
+    {
+        return response()->json($backupService->diagnostics());
     }
 
     public function updateSettings(Request $request)
     {
-        $settings = \App\Models\BackupSetting::first();
-        $settings->update($request->validate([
+        $validated = $request->validate([
             'is_enabled' => 'boolean',
-            'frequency' => 'string',
-            'retention_count' => 'integer',
+            'frequency' => 'string|in:everyMinute,everyTwoMinutes,hourly,daily',
+            'retention_count' => 'integer|min:1|max:50',
             'backup_folder_id' => 'string|nullable',
-        ]));
+        ]);
+
+        $settings = BackupSetting::firstOrCreate([], [
+            'is_enabled' => true,
+            'frequency' => 'hourly',
+            'retention_count' => 3,
+        ]);
+        $settings->update($validated);
+
         return response()->json(['message' => 'Settings updated', 'data' => $settings]);
     }
 
     public function triggerBackup(GoogleDriveBackupService $backupService)
     {
+        $diagnostics = $backupService->diagnostics();
+        if ($diagnostics['missing_tables']) {
+            return response()->json([
+                'message' => 'Backup failed',
+                'error' => 'Missing backup tables: ' . implode(', ', $diagnostics['missing_tables']) . '. Run php artisan migrate --force on the server.',
+            ], 500);
+        }
+
         $result = $backupService->createAndUploadBackup();
 
         if ($result['success']) {
@@ -50,8 +78,9 @@ class GoogleDriveBackupAdminController extends Controller
     {
         $result = $backupService->restoreBackup($id);
         if ($result['success']) {
-            return response()->json(['message' => 'Database restored successfully']);
+            return response()->json(['message' => $result['message'] ?? 'Database restored successfully']);
         }
+
         return response()->json(['message' => 'Restore failed', 'error' => $result['error']], 500);
     }
 
@@ -61,20 +90,22 @@ class GoogleDriveBackupAdminController extends Controller
         if ($result['success']) {
             return response()->json(['message' => 'Backup deleted successfully']);
         }
+
         return response()->json(['message' => 'Delete failed', 'error' => $result['error']], 500);
     }
 
-    public function downloadBackup($id)
+    public function downloadBackup($id, GoogleDriveBackupService $backupService)
     {
-        $backup = BackupHistory::findOrFail($id);
-        $storagePath = storage_path('app/backups/' . $backup->filename);
+        try {
+            $backup = BackupHistory::findOrFail($id);
+            $content = $backupService->downloadBackupFile($backup);
 
-        if (!file_exists($storagePath)) {
-            abort(404, 'Backup file not found on server.');
+            return response($content, 200, [
+                'Content-Type' => 'application/octet-stream',
+                'Content-Disposition' => 'attachment; filename="' . basename($backup->filename) . '"',
+            ]);
+        } catch (Throwable $e) {
+            return response()->json(['message' => 'Download failed', 'error' => $e->getMessage()], 500);
         }
-
-        return response()->download($storagePath, $backup->filename, [
-            'Content-Type' => 'application/octet-stream',
-        ]);
     }
 }

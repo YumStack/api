@@ -202,9 +202,10 @@ Route::prefix('v1')->group(function () {
 
         Route::prefix('admin/backups')->group(function () {
             Route::get('/', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'index']);
+            Route::get('google-status', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'googleStatus']);
             Route::post('trigger', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'triggerBackup']);
             Route::put('settings', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'updateSettings']);
-            Route::get('restore/{id}', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'restoreBackup']);
+            Route::post('restore/{id}', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'restoreBackup']);
             Route::delete('delete/{id}', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'deleteBackup']);
             Route::get('download/{id}', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'downloadBackup']);
         });
