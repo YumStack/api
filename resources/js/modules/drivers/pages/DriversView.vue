@@ -36,8 +36,7 @@ const docOptions = [
   { value: 'profileImage', label: 'Profile photo' },
   { value: 'nationalIdFrontImage', label: 'National ID front' },
   { value: 'nationalIdBackImage', label: 'National ID back' },
-  { value: 'driverLicenseImage', label: 'Driving license front' },
-  { value: 'driverLicenseBackImage', label: 'Driving license back' },
+  { value: 'driverLicenseImage', label: 'Driving license' },
   { value: 'libreImage', label: 'Vehicle registration document' },
   { value: 'carImage', label: 'Vehicle photo' },
 ];
@@ -62,7 +61,6 @@ const newDriver = ref({
   profileImage: null,
   carImage: null,
   driverLicenseImage: null,
-  driverLicenseBackImage: null,
   libreImage: null,
   nationalIdFrontImage: null,
   nationalIdBackImage: null,
@@ -387,8 +385,8 @@ async function handleVerification(drv, status) {
     const payload = { verificationStatus: status };
     if (status === 'approved') {
       if (isRideDriver(drv)) {
-        if (!approvalCategory.value || approvalCategory.value === 'xl') {
-          toastStore.push({ title: 'Ride category required', description: 'Select Economy, Comfort, or Electric. Yeha XL is coming soon.', variant: 'warning' });
+        if (!approvalCategory.value || !['economy', 'comfort', 'electric'].includes(approvalCategory.value)) {
+          toastStore.push({ title: 'Ride type required', description: 'Select Yeha Economy, Yeha Comfort, or Yeha Electric.', variant: 'warning' });
           return;
         }
         payload.approvedRideCategory = approvalCategory.value;
@@ -678,8 +676,7 @@ onBeforeUnmount(() => {
               {key:'avatarUrl', label:'Profile photo'},
               {key:'nationalIdFrontImage', label:'National ID front'},
               {key:'nationalIdBackImage', label:'National ID back'},
-              {key:'driverLicenseImage', label:'Driving license front'},
-              {key:'driverLicenseBackImage', label:'Driving license back'},
+              {key:'driverLicenseImage', label:'Driving license'},
               {key:'libreImage', label:'Vehicle registration document'},
               {key:'carImage', label:'Vehicle photo'},
             ]" :key="doc.key">
@@ -719,13 +716,13 @@ onBeforeUnmount(() => {
         <div v-if="authStore.can('drivers', 'approve')" class="space-y-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h4 class="font-bold text-neutral-950 dark:text-white">Approval decision</h4>
           <div v-if="isRideDriver(selectedDriver)" class="space-y-1">
-            <label class="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">Ride category (required for ride approval)</label>
+            <label class="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">Ride type (required for ride approval)</label>
             <select v-model="approvalCategory" class="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950">
               <option value="economy">Yeha Economy</option>
               <option value="comfort">Yeha Comfort</option>
               <option value="electric">Yeha Electric</option>
-              <option value="xl" disabled>Yeha XL ? Coming Soon (disabled)</option>
             </select>
+            <p class="text-[11px] text-neutral-500 dark:text-neutral-400">Shown only for ride service requests.</p>
           </div>
           <div v-else-if="isDeliveryOnly(selectedDriver)" class="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
             Delivery driver: motorcycle service type. No ride category selection required.

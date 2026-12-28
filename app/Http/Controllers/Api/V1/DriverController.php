@@ -191,8 +191,7 @@ class DriverController extends Controller
             'avatar_url' => 'profile photo',
             'national_id_front_image' => 'national ID front',
             'national_id_back_image' => 'national ID back',
-            'driver_license_image' => 'driving license front',
-            'driver_license_back_image' => 'driving license back',
+            'driver_license_image' => 'driving license',
             'libre_image' => 'vehicle registration document',
             'car_image' => 'vehicle photo',
         ];
