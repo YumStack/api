@@ -47,8 +47,15 @@ $scheduleCallback = function () {
 
 $event = Schedule::call($scheduleCallback)->name('google.drive.dynamic.backup')->withoutOverlapping();
 
-// Frequency mapping
-$frequency = BackupSetting::value('frequency') ?? 'hourly';
+// Frequency mapping (guarded: DB/table may not exist during fresh deploy/package discovery)
+$frequency = 'hourly';
+try {
+    if (\Illuminate\Support\Facades\Schema::hasTable('backup_settings')) {
+        $frequency = BackupSetting::value('frequency') ?: 'hourly';
+    }
+} catch (\Throwable $e) {
+    $frequency = 'hourly';
+}
 if ($frequency === 'everyMinute') {
     $event->everyMinute();
 } elseif ($frequency === 'everyTwoMinutes') {
