@@ -6,8 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Role;
 use App\Models\SystemSetting;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class SettingController extends Controller
 {
@@ -40,6 +43,118 @@ class SettingController extends Controller
         $role->save();
 
         return response()->json($role->fresh()->toApiArray());
+    }
+
+    public function storeRole(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+            'key' => ['nullable', 'string', 'max:100', 'regex:/^[a-z0-9_]+$/', Rule::unique('roles', 'key')],
+            'description' => ['nullable', 'string', 'max:500'],
+            'default_route' => ['nullable', 'string', 'max:100'],
+            'permissions' => ['nullable', 'array'],
+        ]);
+
+        $key = $data['key'] ?? $this->makeRoleKey($data['name']);
+        if (Role::where('key', $key)->exists()) {
+            return response()->json(['message' => 'Role key already exists. Choose a different name.'], 422);
+        }
+
+        $role = Role::create([
+            'key' => $key,
+            'name' => $data['name'],
+            'description' => $data['description'] ?? null,
+            'is_system' => false,
+            'default_route' => $data['default_route'] ?? '/admin',
+            'permissions' => $this->normalizePermissions($data['permissions'] ?? []),
+        ]);
+
+        return response()->json($role->toApiArray(), 201);
+    }
+
+    public function updateRole(Request $request, string $roleKey): JsonResponse
+    {
+        $role = Role::findOrFail($roleKey);
+
+        $data = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:100'],
+            'description' => ['nullable', 'string', 'max:500'],
+            'default_route' => ['nullable', 'string', 'max:100'],
+            'permissions' => ['nullable', 'array'],
+        ]);
+
+        $payload = [];
+        if (array_key_exists('name', $data)) {
+            $payload['name'] = $data['name'];
+        }
+        if (array_key_exists('description', $data)) {
+            $payload['description'] = $data['description'];
+        }
+        if (array_key_exists('default_route', $data)) {
+            $payload['default_route'] = $data['default_route'] ?: '/admin';
+        }
+        if (array_key_exists('permissions', $data)) {
+            $payload['permissions'] = $this->normalizePermissions($data['permissions'] ?? []);
+        }
+
+        $role->fill($payload);
+        $role->save();
+
+        return response()->json($role->fresh()->toApiArray());
+    }
+
+    public function destroyRole(string $roleKey): JsonResponse
+    {
+        $role = Role::findOrFail($roleKey);
+
+        if ($roleKey === 'super_admin') {
+            return response()->json(['message' => 'Super Admin role cannot be deleted.'], 422);
+        }
+
+        $usersCount = User::where('role', $roleKey)->count();
+        if ($usersCount > 0) {
+            return response()->json([
+                'message' => "Cannot delete role. {$usersCount} user(s) are assigned to this role.",
+            ], 422);
+        }
+
+        $role->delete();
+
+        return response()->json(['deleted' => true, 'key' => $roleKey]);
+    }
+
+    private function makeRoleKey(string $name): string
+    {
+        $base = Str::of($name)->lower()->trim()->replaceMatches('/[^a-z0-9]+/', '_')->trim('_')->toString();
+        $base = $base !== '' ? $base : 'role';
+        $key = $base;
+        $i = 2;
+        while (Role::where('key', $key)->exists()) {
+            $key = $base.'_'.$i;
+            $i++;
+        }
+        return $key;
+    }
+
+    private function normalizePermissions(mixed $permissions): array
+    {
+        if (!is_array($permissions)) {
+            return [];
+        }
+
+        $normalized = [];
+        foreach ($permissions as $module => $actions) {
+            if (!is_string($module) || $module === '') {
+                continue;
+            }
+            if (!is_array($actions)) {
+                continue;
+            }
+            $clean = array_values(array_unique(array_filter($actions, fn ($a) => is_string($a) && $a !== '')));
+            $normalized[$module] = $clean;
+        }
+
+        return $normalized;
     }
 
     public function auditLogs(Request $request): JsonResponse

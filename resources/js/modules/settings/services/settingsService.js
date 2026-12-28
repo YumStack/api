@@ -30,6 +30,51 @@ export const settingsService = {
     return structuredClone(rolesState[idx]);
   },
 
+  async createRole(payload) {
+    if (appEnv.apiMode === 'laravel') {
+      const { data } = await httpClient.post('/roles', payload);
+      return data;
+    }
+    const key = (payload.key || payload.name || 'role')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || `role_${Date.now()}`;
+    if (rolesState.some((r) => r.key === key)) throw { status: 422, message: 'Role key already exists' };
+    const role = {
+      key,
+      name: payload.name,
+      description: payload.description || '',
+      isSystem: false,
+      defaultRoute: payload.defaultRoute || '/admin',
+      permissions: structuredClone(payload.permissions || {}),
+    };
+    rolesState.push(role);
+    return structuredClone(role);
+  },
+
+  async updateRole(roleKey, payload) {
+    if (appEnv.apiMode === 'laravel') {
+      const { data } = await httpClient.patch(`/roles/${roleKey}`, payload);
+      return data;
+    }
+    const idx = rolesState.findIndex((r) => r.key === roleKey);
+    if (idx === -1) throw { status: 404, message: 'Role not found' };
+    rolesState[idx] = { ...rolesState[idx], ...payload };
+    return structuredClone(rolesState[idx]);
+  },
+
+  async deleteRole(roleKey) {
+    if (appEnv.apiMode === 'laravel') {
+      const { data } = await httpClient.delete(`/roles/${roleKey}`);
+      return data;
+    }
+    const idx = rolesState.findIndex((r) => r.key === roleKey);
+    if (idx === -1) throw { status: 404, message: 'Role not found' };
+    rolesState.splice(idx, 1);
+    return { deleted: true, key: roleKey };
+  },
+
   async listUsers() {
     const { data } = await httpClient.get('/users');
     return data.data || [];

@@ -190,6 +190,9 @@ Route::prefix('v1')->group(function () {
         Route::delete('admin/wallet/banks/{id}', [AdminWalletController::class, 'deleteBank']);
 
         Route::get('roles', [SettingController::class, 'roles']);
+        Route::post('roles', [SettingController::class, 'storeRole']);
+        Route::patch('roles/{roleKey}', [SettingController::class, 'updateRole']);
+        Route::delete('roles/{roleKey}', [SettingController::class, 'destroyRole']);
         Route::patch('roles/{roleKey}/permissions', [SettingController::class, 'togglePermission']);
         Route::get('users', [\App\Http\Controllers\Api\V1\UserController::class, 'index']);
         Route::post('users', [\App\Http\Controllers\Api\V1\UserController::class, 'store']);
