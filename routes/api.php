@@ -199,5 +199,14 @@ Route::prefix('v1')->group(function () {
 
         Route::get('admin/realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminConfig']);
         Route::post('admin/realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminToken']);
+
+        Route::prefix('admin/backups')->group(function () {
+            Route::get('/', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'index']);
+            Route::post('trigger', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'triggerBackup']);
+            Route::put('settings', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'updateSettings']);
+            Route::get('restore/{id}', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'restoreBackup']);
+            Route::delete('delete/{id}', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'deleteBackup']);
+            Route::get('download/{id}', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'downloadBackup']);
+        });
     });
 });

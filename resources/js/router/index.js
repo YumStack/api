@@ -19,6 +19,7 @@ const routes = [
   { path: '/notifications', name: 'notifications', component: () => import('@/modules/notifications/pages/NotificationsView.vue'), meta: { layout: 'dashboard', module: 'notifications' } },
   { path: '/reports', name: 'reports', component: () => import('@/modules/reports/pages/ReportsView.vue'), meta: { layout: 'dashboard', module: 'reports' } },
   { path: '/settings', name: 'settings', component: () => import('@/modules/settings/pages/SettingsView.vue'), meta: { layout: 'dashboard', module: 'settings' } },
+  { path: '/settings/backups', name: 'settings-backups', component: () => import('@/modules/settings/pages/BackupsView.vue'), meta: { layout: 'dashboard', module: 'settings' } },
   { path: '/:pathMatch(.*)*', redirect: '/login' },
 ];
 
