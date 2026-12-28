@@ -16,6 +16,8 @@ class Driver extends Model
     protected $fillable = [
         'id',
         'public_driver_id',
+        'registration_id',
+        'registration_token_hash',
         'company_id',
         'first_name',
         'last_name',
@@ -31,6 +33,7 @@ class Driver extends Model
         'emergency_contact_relation',
         'car_image',
         'driver_license_image',
+        'driver_license_back_image',
         'libre_image',
         'national_id_front_image',
         'national_id_back_image',
@@ -59,12 +62,14 @@ class Driver extends Model
         'complaints_count',
         'joined_at',
         'documents',
+        'document_metadata',
     ];
 
     protected $casts = [
         'first_login_verified_at' => 'datetime',
         'location' => 'array',
         'documents' => 'array',
+        'document_metadata' => 'array',
         'service_types' => 'array',
         'online_intent' => 'boolean',
         'availability_version' => 'integer',

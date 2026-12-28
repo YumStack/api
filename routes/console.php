@@ -12,6 +12,17 @@ Artisan::command('inspire', function () {
 
 Schedule::command('yeha:housekeeping --days=14')->dailyAt('03:10')->name('yeha.housekeeping');
 
+Schedule::call(function () {
+    try {
+        $result = app(\App\Services\DriverDocumentStorageService::class)->cleanupExpired();
+        if (($result['expired_uploads'] ?? 0) > 0 || ($result['deleted_orphan_files'] ?? 0) > 0) {
+            \Illuminate\Support\Facades\Log::info('Driver registration temp cleanup', $result);
+        }
+    } catch (\Throwable $e) {
+        \Illuminate\Support\Facades\Log::warning('Driver registration temp cleanup failed: '.$e->getMessage());
+    }
+})->hourly()->name('driver.registration.temp.cleanup')->withoutOverlapping();
+
 // Dynamic Google Drive Backup Scheduler.
 // Settings are read on every `schedule:run` invocation so toggling Automatic Backup
 // or changing the frequency in /settings/backups takes effect immediately.

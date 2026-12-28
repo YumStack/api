@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\Driver;
 use App\Rules\EthiopianPhone;
+use App\Services\DriverDocumentStorageService;
 use App\Services\SmsEthiopiaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -206,6 +208,19 @@ class DriverController extends Controller
             $payload['locationRecord'] = null;
         }
 
+        // Never expose private storage paths. Serve photos via short-lived
+        // signed URLs; keep identity/licence docs available only through
+        // authenticated admin endpoints.
+        $storage = app(DriverDocumentStorageService::class);
+        foreach (['avatarUrl' => 'profileImage', 'carImage' => 'carImage'] as $field => $category) {
+            $signed = $storage->signedUrl($driver, $category);
+            $payload[$field] = $signed ?: (is_string($payload[$field] ?? null) && str_starts_with($payload[$field], '/storage/') ? $payload[$field] : null);
+        }
+        foreach (['driverLicenseImage', 'driverLicenseBackImage', 'libreImage', 'nationalIdFrontImage', 'nationalIdBackImage'] as $field) {
+            $payload[$field] = null;
+            $payload[$field.'Url'] = url('/api/v1/admin/drivers/'.$driver->id.'/documents/'.$field);
+        }
+
         return $payload;
     }
     public function store(Request $request): JsonResponse
@@ -238,6 +253,7 @@ class DriverController extends Controller
             'documents' => ['sometimes', 'array'],
             'carImage' => ['nullable', 'file', 'image', 'max:5120'],
             'driverLicenseImage' => ['nullable', 'file', 'image', 'max:5120'],
+            'driverLicenseBackImage' => ['nullable', 'file', 'image', 'max:5120'],
             'libreImage' => ['nullable', 'file', 'image', 'max:5120'],
             'nationalIdFrontImage' => ['nullable', 'file', 'image', 'max:5120'],
             'nationalIdBackImage' => ['nullable', 'file', 'image', 'max:5120'],
@@ -275,6 +291,7 @@ class DriverController extends Controller
             'avatar_url' => $profileImage ?: ($data['avatarUrl'] ?? null),
             'car_image' => $upload('carImage'),
             'driver_license_image' => $upload('driverLicenseImage'),
+            'driver_license_back_image' => $upload('driverLicenseBackImage'),
             'libre_image' => $upload('libreImage'),
             'national_id_front_image' => $upload('nationalIdFrontImage'),
             'national_id_back_image' => $upload('nationalIdBackImage'),
@@ -316,6 +333,13 @@ class DriverController extends Controller
 
         $driver->save();
         $driver = $driver->fresh();
+
+        if ($data['verificationStatus'] === 'approved') {
+            // Promote temp uploads into permanent private storage only after
+            // admin approval. The promotion is idempotent and transaction-safe.
+            app(DriverDocumentStorageService::class)->promoteApproved($driver);
+            $driver = $driver->fresh();
+        }
 
         if ($data['verificationStatus'] === 'approved' && $previousStatus !== 'approved') {
             $fullName = trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? ''));
@@ -390,7 +414,37 @@ class DriverController extends Controller
     public function destroy(string $id): JsonResponse
     {
         $driver = Driver::findOrFail($id);
-        $driver->delete();
+
+        // Respect retention requirements: do not delete drivers that still have
+        // business records (rides/payments/wallet/commission history). Suspend or
+        // reject them instead; document files must remain consistent with those records.
+        $hasBusinessRecords = $driver->rides()->exists();
+        foreach ([
+            ['driver_wallet_transactions', 'driver_id'],
+            ['wallet_transactions', 'driver_id'],
+            ['driver_commissions', 'driver_id'],
+            ['payments', 'driver_id'],
+            ['payouts', 'driver_id'],
+        ] as [$table, $column]) {
+            if (Schema::hasTable($table) && Schema::hasColumn($table, $column)
+                && DB::table($table)->where($column, $driver->id)->exists()) {
+                $hasBusinessRecords = true;
+                break;
+            }
+        }
+
+        if ($hasBusinessRecords) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Driver has trip or financial records and cannot be permanently deleted. Suspend the account instead.',
+            ], 409);
+        }
+
+        DB::transaction(function () use ($driver) {
+            app(DriverDocumentStorageService::class)->deleteDriverFiles($driver);
+            $driver->delete();
+        });
+
         return response()->json(['ok' => true]);
     }
 }

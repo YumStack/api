@@ -30,8 +30,12 @@ Route::prefix('v1')->group(function () {
     });
 
     Route::prefix('public')->group(function () {
+        Route::post('drivers/registration-session', [\App\Http\Controllers\Api\V1\PublicDriverRegistrationSessionController::class, 'store']);
         Route::post('drivers/register', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'register']);
         Route::post('uploads/driver-document', [\App\Http\Controllers\Api\V1\PublicDriverUploadController::class, 'store']);
+        Route::get('drivers/{driver}/documents/{filename}', [\App\Http\Controllers\Api\V1\DriverDocumentController::class, 'signed'])
+            ->name('driver.document.signed')
+            ->middleware('signed');
         Route::post('auth/check-phone', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'checkPhone']);
         Route::post('auth/otp/send', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'sendOtp']);
         Route::post('auth/otp/verify', [\App\Http\Controllers\Api\V1\PublicDriverAuthController::class, 'verifyOtp']);
@@ -52,6 +56,7 @@ Route::prefix('v1')->group(function () {
     });
 
     Route::middleware('driver.token')->prefix('driver')->group(function () {
+        Route::get('documents/file/{category}', [\App\Http\Controllers\Api\V1\DriverDocumentController::class, 'mine'])->where('category', '[A-Za-z]+');
         Route::post('location', [\App\Http\Controllers\Api\V1\DriverLocationController::class, 'update'])->middleware('throttle:120,1');
         Route::post('trips', [DriverTripController::class, 'store'])->middleware('throttle:30,1');
         Route::get('trips/active', [DriverTripController::class, 'active'])->middleware('throttle:120,1');
@@ -128,6 +133,8 @@ Route::prefix('v1')->group(function () {
         Route::delete('drivers/{driver}', [DriverController::class, 'destroy']);
         Route::patch('drivers/{driver}/verification', [DriverController::class, 'updateVerification']);
         Route::patch('drivers/{driver}/availability', [DriverController::class, 'updateAvailability']);
+        Route::get('drivers/{driver}/documents/{category}', [\App\Http\Controllers\Api\V1\DriverDocumentController::class, 'admin'])
+            ->where('category', '[A-Za-z]+');
 
         Route::get('passengers', [PassengerController::class, 'index']);
         Route::post('passengers', [PassengerController::class, 'store']);
