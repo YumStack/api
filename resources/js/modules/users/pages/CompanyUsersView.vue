@@ -22,20 +22,9 @@ const selectedRoleKey = ref('company_admin');
 const showRoleForm = ref(false);
 const editingRoleKey = ref(null);
 const savingRole = ref(false);
-const roleForm = ref({ name: '', description: '', defaultRoute: '/admin' });
+const roleForm = ref({ name: '' });
 
 const deleteDialog = ref({ open: false, role: null, loading: false });
-
-const roleRouteOptions = [
-  { value: '/admin', label: 'Company Dashboard' },
-  { value: '/super-admin', label: 'Super Admin Dashboard' },
-  { value: '/call-center', label: 'Call Center' },
-  { value: '/finance', label: 'Finance' },
-  { value: '/support', label: 'Support' },
-  { value: '/drivers', label: 'Drivers' },
-  { value: '/reports', label: 'Reports' },
-  { value: '/settings', label: 'Settings' },
-];
 
 const rbacModules = [
   'company_dashboard',
@@ -129,7 +118,7 @@ async function toggleUserStatus(u) {
 
 function resetRoleForm() {
   editingRoleKey.value = null;
-  roleForm.value = { name: '', description: '', defaultRoute: '/admin' };
+  roleForm.value = { name: '' };
   showRoleForm.value = false;
 }
 
@@ -141,11 +130,7 @@ function openCreateRole() {
 function openEditRole(role) {
   if (!role) return;
   editingRoleKey.value = role.key;
-  roleForm.value = {
-    name: role.name || '',
-    description: role.description || '',
-    defaultRoute: role.defaultRoute || '/admin',
-  };
+  roleForm.value = { name: role.name || '' };
   showRoleForm.value = true;
 }
 
@@ -159,19 +144,13 @@ async function saveRole() {
   savingRole.value = true;
   try {
     if (editingRoleKey.value) {
-      const updated = await settingsService.updateRole(editingRoleKey.value, {
-        name,
-        description: roleForm.value.description?.trim() || '',
-        defaultRoute: roleForm.value.defaultRoute || '/admin',
-      });
+      const updated = await settingsService.updateRole(editingRoleKey.value, { name });
       const idx = roles.value.findIndex((r) => r.key === updated.key);
       if (idx !== -1) roles.value[idx] = updated;
       toastStore.push({ title: 'Role updated', description: `${updated.name} was saved.`, variant: 'success' });
     } else {
       const created = await settingsService.createRole({
         name,
-        description: roleForm.value.description?.trim() || '',
-        defaultRoute: roleForm.value.defaultRoute || '/admin',
         permissions: {},
       });
       roles.value.push(created);
@@ -196,14 +175,14 @@ function requestDeleteRole(role) {
   deleteDialog.value = { open: true, role, loading: false };
 }
 
-function closeDeleteDialog() {
-  if (deleteDialog.value.loading) return;
+function closeDeleteDialog(force = false) {
+  if (deleteDialog.value.loading && !force) return;
   deleteDialog.value = { open: false, role: null, loading: false };
 }
 
 async function confirmDeleteRole() {
   const role = deleteDialog.value.role;
-  if (!role) return;
+  if (!role || deleteDialog.value.loading) return;
   deleteDialog.value.loading = true;
   try {
     await settingsService.deleteRole(role.key);
@@ -214,7 +193,7 @@ async function confirmDeleteRole() {
     if (editingRoleKey.value === role.key) resetRoleForm();
     await authStore.syncRoles();
     toastStore.push({ title: 'Role deleted', description: `${role.name} was removed.`, variant: 'success' });
-    closeDeleteDialog();
+    closeDeleteDialog(true);
   } catch (e) {
     deleteDialog.value.loading = false;
     toastStore.push({ title: 'Roles', description: e?.response?.data?.message || e?.message || 'Could not delete role.', variant: 'error' });
@@ -337,23 +316,39 @@ watch(() => tenantStore.activeCompanyId, () => {
     <!-- Roles & Permissions -->
     <div v-if="activeTab === 'roles'" class="space-y-6">
       <div class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
-        <div class="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Roles &amp; Permission Matrix</h2>
-            <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Create roles manually (e.g. Accountant, Super Admin, Call Center), edit role names, and control feature permissions.</p>
-          </div>
-          <button
-            type="button"
-            @click="showRoleForm ? resetRoleForm() : openCreateRole()"
-            class="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-bold text-amber-300 hover:bg-neutral-800 dark:bg-amber-400 dark:text-neutral-950"
-          >
-            {{ showRoleForm && !editingRoleKey ? 'Close' : 'Add Role' }}
-          </button>
+        <div>
+          <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Roles &amp; Permission Matrix</h2>
+          <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Create roles manually (e.g. Accountant, Super Admin, Call Center), edit role names, and control feature permissions.</p>
         </div>
 
         <div class="mt-5 grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <div class="space-y-2">
-            <div class="text-[11px] font-bold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Roles</div>
+          <div class="space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-[11px] font-bold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Roles</div>
+              <button
+                type="button"
+                @click="showRoleForm && !editingRoleKey ? resetRoleForm() : openCreateRole()"
+                class="rounded-lg bg-neutral-950 px-3 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-neutral-800 dark:bg-amber-400 dark:text-neutral-950"
+              >
+                {{ showRoleForm && !editingRoleKey ? 'Close' : 'Add Role' }}
+              </button>
+            </div>
+
+            <div v-if="showRoleForm && !editingRoleKey" class="rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950">
+              <form class="space-y-3" @submit.prevent="saveRole">
+                <div>
+                  <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Role name <span class="text-rose-500">*</span></label>
+                  <input v-model="roleForm.name" type="text" placeholder="e.g. Accountant, Call Center" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <button type="submit" :disabled="savingRole" class="rounded-lg bg-neutral-950 px-3 py-2 text-xs font-bold text-amber-300 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">
+                    {{ savingRole ? 'Saving...' : 'Create Role' }}
+                  </button>
+                  <button type="button" @click="resetRoleForm" class="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-bold text-neutral-900 dark:border-neutral-700 dark:text-white">Cancel</button>
+                </div>
+              </form>
+            </div>
+
             <div class="space-y-2">
               <button
                 v-for="r in roles"
@@ -378,50 +373,33 @@ watch(() => tenantStore.activeCompanyId, () => {
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div class="text-[11px] font-bold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                    {{ editingRoleKey ? 'Edit role' : (showRoleForm ? 'New role' : 'Selected role') }}
+                    {{ editingRoleKey ? 'Edit role' : 'Selected role' }}
                   </div>
-                  <div v-if="!showRoleForm" class="mt-1 text-sm font-semibold text-neutral-950 dark:text-white">
+                  <div v-if="!editingRoleKey" class="mt-1 text-sm font-semibold text-neutral-950 dark:text-white">
                     {{ roles.find((r) => r.key === selectedRoleKey)?.name || 'Select a role' }}
                   </div>
-                  <div v-if="!showRoleForm && roles.find((r) => r.key === selectedRoleKey)?.description" class="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
-                    {{ roles.find((r) => r.key === selectedRoleKey)?.description }}
-                  </div>
                 </div>
-                <div v-if="!showRoleForm" class="flex flex-wrap gap-2">
+                <div v-if="!editingRoleKey" class="flex flex-wrap gap-2">
                   <button type="button" :disabled="!selectedRoleKey" @click="openEditRole(roles.find((r) => r.key === selectedRoleKey))" class="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-bold text-neutral-900 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:text-white dark:hover:bg-neutral-800">Edit Role</button>
                   <button type="button" :disabled="!selectedRoleKey || selectedRoleKey === 'super_admin'" @click="requestDeleteRole(roles.find((r) => r.key === selectedRoleKey))" class="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900/60 dark:text-rose-300 dark:hover:bg-rose-950/30">Delete Role</button>
                 </div>
               </div>
 
-              <form v-if="showRoleForm" class="mt-4 space-y-4" @submit.prevent="saveRole">
-                <div class="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Role name <span class="text-rose-500">*</span></label>
-                    <input v-model="roleForm.name" type="text" placeholder="e.g. Accountant, Call Center" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
-                  </div>
-                  <div>
-                    <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Default landing page</label>
-                    <select v-model="roleForm.defaultRoute" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white">
-                      <option v-for="opt in roleRouteOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-                    </select>
-                  </div>
-                  <div class="sm:col-span-2">
-                    <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Description</label>
-                    <input v-model="roleForm.description" type="text" placeholder="What this role can do" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
-                  </div>
+              <form v-if="editingRoleKey" class="mt-4 space-y-4" @submit.prevent="saveRole">
+                <div>
+                  <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Role name <span class="text-rose-500">*</span></label>
+                  <input v-model="roleForm.name" type="text" placeholder="e.g. Accountant, Call Center" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white" />
                 </div>
                 <div class="flex flex-wrap gap-2">
                   <button type="submit" :disabled="savingRole" class="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-bold text-amber-300 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">
-                    {{ savingRole ? 'Saving...' : (editingRoleKey ? 'Save Changes' : 'Create Role') }}
+                    {{ savingRole ? 'Saving...' : 'Save Changes' }}
                   </button>
                   <button type="button" @click="resetRoleForm" class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-900 dark:border-neutral-700 dark:text-white">Cancel</button>
                 </div>
-                <p v-if="!editingRoleKey" class="text-[11px] text-neutral-500 dark:text-neutral-400">After creating the role, use the feature matrix below to grant permissions.</p>
               </form>
 
               <div v-else class="mt-3 flex flex-wrap gap-3 text-[11px] text-neutral-500 dark:text-neutral-400">
                 <span><span class="font-semibold text-neutral-700 dark:text-neutral-300">Key:</span> <span class="font-mono">{{ roles.find((r) => r.key === selectedRoleKey)?.key || '—' }}</span></span>
-                <span><span class="font-semibold text-neutral-700 dark:text-neutral-300">Default route:</span> <span class="font-mono">{{ roles.find((r) => r.key === selectedRoleKey)?.defaultRoute || '—' }}</span></span>
               </div>
             </div>
           </div>
