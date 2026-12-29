@@ -74,7 +74,7 @@ class UserController extends Controller
         }
 
         if ($user->role === 'super_admin') {
-            abort(403, 'Super admin is managed from environment configuration.');
+            abort(403, 'Super admin is managed by system configuration.');
         }
 
         $data = $request->validate([

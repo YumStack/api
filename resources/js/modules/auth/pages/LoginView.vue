@@ -2,7 +2,7 @@
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { Eye, EyeOff, Lock, Mail, Moon, ShieldCheck, Sun, X } from 'lucide-vue-next';
+import { Eye, EyeOff, Lock, Moon, ShieldCheck, Sun, User, X } from 'lucide-vue-next';
 import AppBrandLogo from '@/components/common/AppBrandLogo.vue';
 import { setAppLocale } from '@/i18n';
 import { authService } from '@/services/auth';
@@ -126,17 +126,17 @@ async function handleForgotSubmit() {
       <form class="mt-6 space-y-4" @submit.prevent="handleLogin" novalidate>
         <div>
           <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">
-            Username or email
+            Username
           </label>
           <div class="relative mt-1.5">
-            <Mail class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-700 dark:text-neutral-300" />
+            <User class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-700 dark:text-neutral-300" />
             <input
               v-model="identifier"
               type="text"
               autocomplete="username"
               autocapitalize="off"
               spellcheck="false"
-              placeholder="Enter your username or email"
+              placeholder="Enter your username"
               class="w-full rounded-lg border border-neutral-300 bg-neutral-50 py-2.5 pl-10 pr-3 text-sm text-neutral-950 placeholder:text-neutral-500 focus:border-amber-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-white dark:placeholder:text-neutral-400 dark:focus:border-amber-400"
             />
           </div>
@@ -208,7 +208,7 @@ async function handleForgotSubmit() {
           </button>
         </div>
         <p class="mt-2 text-xs font-medium text-neutral-700 dark:text-neutral-200">
-          Enter your username or email. If the account is eligible for reset, instructions will be sent.
+          Enter your username. If the account is eligible for reset, instructions will be sent.
         </p>
         <div v-if="resetSent" class="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
           If an eligible account was found, password reset instructions have been sent.
@@ -218,7 +218,7 @@ async function handleForgotSubmit() {
             v-model="resetIdentifier"
             type="text"
             autocomplete="username"
-            placeholder="Username or email"
+            placeholder="Username"
             class="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
           />
           <div class="flex justify-end gap-2">

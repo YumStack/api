@@ -50,10 +50,7 @@ class DatabaseSeeder extends Seeder
         Schema::enableForeignKeyConstraints();
 
         $this->call([
-            CompanySeeder::class,
-            RoleSeeder::class,
             UserSeeder::class,
-            PlaceSeeder::class,
         ]);
     }
 }
