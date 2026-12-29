@@ -29,4 +29,9 @@ export const placeService = {
   async remove(id) {
     await httpClient.delete(`${BASE}/${id}`);
   },
+
+  async importJson(items, mode = 'skip') {
+    const { data } = await httpClient.post(`${BASE}/import`, { items, mode });
+    return data;
+  },
 };

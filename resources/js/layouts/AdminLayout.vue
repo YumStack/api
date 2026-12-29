@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n';
 import {
   BarChart3,
   Bell,
+  Building2,
   Car,
   CircleDollarSign,
   ChevronLeft,
@@ -50,6 +51,8 @@ const allNavItems = [
   { to: '/drivers', labelKey: 'nav.drivers', module: 'drivers', icon: Car },
   { to: '/places', labelKey: 'nav.places', module: null, icon: MapPinned },
   { to: '/passengers', labelKey: 'nav.passengers', module: 'passengers', icon: Users },
+  { to: '/employers', label: 'Employers', module: 'employers', icon: Building2 },
+  { to: '/audit-logs', label: 'Audit Logs', module: 'audit_logs', icon: ShieldCheck },
   { to: '/rides', labelKey: 'nav.rides', module: 'rides', icon: RouteIcon },
   { to: '/deliveries', labelKey: 'nav.deliveries', module: 'deliveries', icon: Package, requiresDeliveryModule: true },
   { to: '/finance', labelKey: 'nav.finance', module: 'finance', icon: Wallet },

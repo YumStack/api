@@ -2,21 +2,19 @@
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { Eye, EyeOff, Lock, Mail, Moon, Smartphone, Sun, X } from 'lucide-vue-next';
+import { Eye, EyeOff, Lock, Mail, Moon, ShieldCheck, Sun, X } from 'lucide-vue-next';
 import AppBrandLogo from '@/components/common/AppBrandLogo.vue';
 import { setAppLocale } from '@/i18n';
 import { authService } from '@/services/auth';
 import { useAuthStore } from '@/stores/auth';
 import { useTenantStore } from '@/stores/app';
 import { useThemeStore } from '@/stores/theme';
-import { useToastStore } from '@/stores/toast';
 
 const router = useRouter();
 const { t, locale } = useI18n();
 const authStore = useAuthStore();
 const tenantStore = useTenantStore();
 const themeStore = useThemeStore();
-const toastStore = useToastStore();
 
 const identifier = ref('');
 const password = ref('');
@@ -27,33 +25,24 @@ const errorMessage = ref('');
 const showForgotModal = ref(false);
 const resetIdentifier = ref('');
 const resetSent = ref(false);
-
-const showOtpModal = ref(false);
-const otpPhone = ref('');
-const otpSent = ref(false);
-
-const demoRoles = [
-  { key: 'super_admin', labelKey: 'roles.super_admin' },
-  { key: 'company_admin', labelKey: 'roles.company_admin' },
-  { key: 'finance_manager', labelKey: 'roles.finance_manager' },
-  { key: 'customer_support', labelKey: 'roles.customer_support' },
-  { key: 'auditor', labelKey: 'roles.auditor' },
-];
+const resetLoading = ref(false);
 
 function handleLocaleChange(event) {
-  setAppLocale((event.target).value);
+  setAppLocale(event.target.value);
 }
 
 async function handleLogin() {
   errorMessage.value = '';
-  if (!identifier.value.trim() || !password.value.trim()) {
+  const id = identifier.value.trim();
+  const pw = password.value;
+  if (!id || !pw) {
     errorMessage.value = t('auth.invalidCredentials');
     return;
   }
   try {
     const targetRoute = await authStore.login({
-      identifier: identifier.value,
-      password: password.value,
+      identifier: id,
+      password: pw,
       rememberMe: rememberMe.value,
     });
     await router.push(targetRoute);
@@ -66,30 +55,18 @@ async function handleLogin() {
   }
 }
 
-async function handleDemoRole(role) {
-  try {
-    const targetRoute = await authStore.loginDemoRole(role);
-    toastStore.push({
-      title: tenantStore.branding.companyName,
-      description: `${t(`roles.${role}`)}`,
-      variant: 'success',
-    });
-    await router.push(targetRoute);
-  } catch {
-    errorMessage.value = t('auth.invalidCredentials');
-  }
-}
-
 async function handleForgotSubmit() {
-  if (!resetIdentifier.value.trim()) return;
-  await authService.requestPasswordReset(resetIdentifier.value);
-  resetSent.value = true;
-}
-
-async function handleOtpSubmit() {
-  if (!otpPhone.value.trim()) return;
-  await authService.requestOtp(otpPhone.value);
-  otpSent.value = true;
+  const value = resetIdentifier.value.trim();
+  if (!value || resetLoading.value) return;
+  resetLoading.value = true;
+  try {
+    await authService.requestPasswordReset(value);
+  } catch {
+    // Intentionally do not reveal account existence.
+  } finally {
+    resetSent.value = true;
+    resetLoading.value = false;
+  }
 }
 </script>
 
@@ -124,9 +101,19 @@ async function handleOtpSubmit() {
         <AppBrandLogo />
       </div>
 
+      <div class="mb-2 flex justify-center">
+        <span class="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300">
+          <ShieldCheck class="h-3.5 w-3.5" />
+          Secure admin access
+        </span>
+      </div>
+
       <h1 class="text-center font-display text-2xl font-bold tracking-tight text-neutral-950 dark:text-white [text-wrap:balance]">
         {{ t('auth.welcomeBack') }}
       </h1>
+      <p class="mt-2 text-center text-xs text-neutral-600 dark:text-neutral-300">
+        Sign in with your authorized username and password.
+      </p>
 
       <div v-if="authStore.sessionExpiredMessage" class="mt-4 rounded-lg border border-amber-400 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-950 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200">
         {{ t('auth.sessionExpired') }}
@@ -136,10 +123,10 @@ async function handleOtpSubmit() {
         {{ errorMessage }}
       </div>
 
-      <form class="mt-6 space-y-4" @submit.prevent="handleLogin">
+      <form class="mt-6 space-y-4" @submit.prevent="handleLogin" novalidate>
         <div>
           <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">
-            {{ t('auth.identifierLabel') }}
+            Username or email
           </label>
           <div class="relative mt-1.5">
             <Mail class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-700 dark:text-neutral-300" />
@@ -147,15 +134,17 @@ async function handleOtpSubmit() {
               v-model="identifier"
               type="text"
               autocomplete="username"
-              :placeholder="t('auth.identifierPlaceholder')"
-              class="w-full rounded-lg border border-neutral-300 bg-neutral-50 py-2.5 pl-10 pr-3 text-sm text-neutral-950 placeholder:text-neutral-600 focus:border-amber-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-white dark:placeholder:text-neutral-300 dark:focus:border-amber-400"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="Enter your username or email"
+              class="w-full rounded-lg border border-neutral-300 bg-neutral-50 py-2.5 pl-10 pr-3 text-sm text-neutral-950 placeholder:text-neutral-500 focus:border-amber-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-white dark:placeholder:text-neutral-400 dark:focus:border-amber-400"
             />
           </div>
         </div>
 
         <div>
           <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">
-            {{ t('auth.passwordLabel') }}
+            Password
           </label>
           <div class="relative mt-1.5">
             <Lock class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-700 dark:text-neutral-300" />
@@ -163,13 +152,14 @@ async function handleOtpSubmit() {
               v-model="password"
               :type="showPassword ? 'text' : 'password'"
               autocomplete="current-password"
-              :placeholder="t('auth.passwordPlaceholder')"
-              class="w-full rounded-lg border border-neutral-300 bg-neutral-50 py-2.5 pl-10 pr-10 text-sm text-neutral-950 placeholder:text-neutral-600 focus:border-amber-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-white dark:placeholder:text-neutral-300 dark:focus:border-amber-400"
+              placeholder="Enter your password"
+              class="w-full rounded-lg border border-neutral-300 bg-neutral-50 py-2.5 pl-10 pr-10 text-sm text-neutral-950 placeholder:text-neutral-500 focus:border-amber-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-white dark:placeholder:text-neutral-400 dark:focus:border-amber-400"
             />
             <button
               type="button"
               @click="showPassword = !showPassword"
               class="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-700 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white"
+              :aria-label="showPassword ? 'Hide password' : 'Show password'"
             >
               <EyeOff v-if="showPassword" class="h-4 w-4" />
               <Eye v-else class="h-4 w-4" />
@@ -177,15 +167,18 @@ async function handleOtpSubmit() {
           </div>
         </div>
 
-        <div class="flex items-center justify-between text-xs">
-          <label class="flex items-center gap-2 font-medium text-neutral-800 dark:text-neutral-200 cursor-pointer">
-            <input v-model="rememberMe" type="checkbox" class="rounded border-neutral-400 text-amber-600 focus:ring-amber-500" />
-            <span>{{ t('auth.rememberMe') }}</span>
+        <div class="flex items-start justify-between gap-4 text-xs">
+          <label class="flex items-start gap-2 font-medium text-neutral-800 dark:text-neutral-200 cursor-pointer">
+            <input v-model="rememberMe" type="checkbox" class="mt-0.5 rounded border-neutral-400 text-amber-600 focus:ring-amber-500" />
+            <span>
+              <span class="block font-semibold text-neutral-900 dark:text-neutral-100">Keep me signed in on this terminal</span>
+              <span class="block text-[11px] text-neutral-500 dark:text-neutral-400">Remember me for faster access on this trusted device.</span>
+            </span>
           </label>
           <button
             type="button"
-            @click="showForgotModal = true; resetSent = false"
-            class="font-bold text-amber-800 hover:underline dark:text-amber-300"
+            @click="showForgotModal = true; resetSent = false; resetIdentifier = identifier"
+            class="shrink-0 pt-0.5 font-bold text-amber-800 hover:underline dark:text-amber-300"
           >
             {{ t('auth.forgotPassword') }}
           </button>
@@ -194,41 +187,15 @@ async function handleOtpSubmit() {
         <button
           type="submit"
           :disabled="authStore.loading"
-          class="w-full rounded-lg bg-neutral-950 py-2.5 text-sm font-bold text-amber-300 transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-amber-400 dark:text-neutral-950 dark:hover:bg-amber-300"
+          class="w-full rounded-lg bg-neutral-950 py-2.5 text-sm font-bold text-amber-300 transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-amber-400 dark:text-neutral-950 dark:hover:bg-amber-300"
         >
           {{ authStore.loading ? t('auth.signingIn') : t('auth.signIn') }}
         </button>
-
-        <button
-          type="button"
-          @click="showOtpModal = true; otpSent = false"
-          class="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-300 py-2.5 text-xs font-bold text-neutral-900 hover:bg-neutral-100 dark:border-neutral-700 dark:text-white dark:hover:bg-neutral-900"
-        >
-          <Smartphone class="h-3.5 w-3.5" />
-          <span>{{ t('auth.otpLogin') }}</span>
-        </button>
       </form>
 
-      <!-- Demo logins -->
-      <div class="mt-8 border-t border-neutral-200 pt-5 dark:border-neutral-800">
-        <p class="text-center text-xs font-bold text-neutral-800 dark:text-neutral-200">
-          {{ t('auth.quickDemoRoles') }}
-        </p>
-        <p class="mt-2 text-center text-[11px] text-neutral-500 dark:text-neutral-400">
-          Use a demo role to sign in quickly.
-        </p>
-        <div class="mt-3 grid grid-cols-2 gap-2">
-          <button
-            v-for="role in demoRoles"
-            :key="role.key"
-            type="button"
-            @click="handleDemoRole(role.key)"
-            class="rounded-lg border border-neutral-300 px-3 py-2 text-left text-xs font-semibold text-neutral-950 transition-colors hover:border-amber-500 hover:bg-amber-50/60 dark:border-neutral-700 dark:text-white dark:hover:border-amber-400 dark:hover:bg-amber-950/30"
-          >
-            {{ t(role.labelKey) }}
-          </button>
-        </div>
-      </div>
+      <p class="mt-6 text-center text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+        Authorized personnel only. Activity may be monitored for security and audit purposes.
+      </p>
     </div>
 
     <!-- Forgot Password Modal -->
@@ -240,55 +207,26 @@ async function handleOtpSubmit() {
             <X class="h-4 w-4" />
           </button>
         </div>
-        <p class="mt-2 text-xs font-medium text-neutral-700 dark:text-neutral-200">{{ t('auth.resetDescription') }}</p>
-        <div v-if="resetSent" class="mt-4 rounded-lg bg-emerald-50 p-3 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
-          {{ t('auth.resetSent') }}
+        <p class="mt-2 text-xs font-medium text-neutral-700 dark:text-neutral-200">
+          Enter your username or email. If the account is eligible for reset, instructions will be sent.
+        </p>
+        <div v-if="resetSent" class="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+          If an eligible account was found, password reset instructions have been sent.
         </div>
         <form v-else class="mt-4 space-y-3" @submit.prevent="handleForgotSubmit">
           <input
             v-model="resetIdentifier"
             type="text"
-            :placeholder="t('auth.identifierPlaceholder')"
-            class="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950"
+            autocomplete="username"
+            placeholder="Username or email"
+            class="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
           />
           <div class="flex justify-end gap-2">
-            <button type="button" @click="showForgotModal = false" class="rounded-lg border border-neutral-200 px-4 py-2 text-xs font-medium dark:border-neutral-700">
+            <button type="button" @click="showForgotModal = false" class="rounded-lg border border-neutral-200 px-4 py-2 text-xs font-medium dark:border-neutral-700 dark:text-neutral-200">
               {{ t('app.cancel') }}
             </button>
-            <button type="submit" class="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-semibold text-amber-400 dark:bg-amber-400 dark:text-neutral-950">
-              {{ t('auth.sendReset') }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- OTP Modal -->
-    <div v-if="showOtpModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div class="w-full max-w-md rounded-xl border border-neutral-200 bg-white p-6 shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
-        <div class="flex items-center justify-between">
-          <h3 class="font-display text-base font-bold text-neutral-950 dark:text-white">{{ t('auth.otpLogin') }}</h3>
-          <button type="button" @click="showOtpModal = false" class="text-neutral-700 hover:text-neutral-950 dark:text-neutral-200">
-            <X class="h-4 w-4" />
-          </button>
-        </div>
-        <p class="mt-2 text-xs font-medium text-neutral-700 dark:text-neutral-200">{{ t('auth.otpPrompt') }}</p>
-        <div v-if="otpSent" class="mt-4 rounded-lg bg-emerald-50 p-3 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
-          OTP verification endpoint ready for Laravel Sanctum integration (`/api/v1/auth/otp/request`).
-        </div>
-        <form v-else class="mt-4 space-y-3" @submit.prevent="handleOtpSubmit">
-          <input
-            v-model="otpPhone"
-            type="tel"
-            placeholder="+251 914 000 000"
-            class="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950"
-          />
-          <div class="flex justify-end gap-2">
-            <button type="button" @click="showOtpModal = false" class="rounded-lg border border-neutral-200 px-4 py-2 text-xs font-medium dark:border-neutral-700">
-              {{ t('app.cancel') }}
-            </button>
-            <button type="submit" class="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-semibold text-amber-400 dark:bg-amber-400 dark:text-neutral-950">
-              {{ t('auth.sendOtp') }}
+            <button type="submit" :disabled="resetLoading" class="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-semibold text-amber-400 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">
+              {{ resetLoading ? 'Sending...' : t('auth.sendReset') }}
             </button>
           </div>
         </form>

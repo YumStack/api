@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { settingsService } from '@/modules/settings/services/settingsService';
 import { useAuthStore } from '@/stores/auth';
@@ -18,6 +18,19 @@ const users = ref([]);
 const userForm = ref({ name: '', email: '', phone: '', role: 'company_admin', password: '', status: 'active' });
 const editingUserId = ref(null);
 
+const assignableRoles = computed(() => roles.value.filter((r) => r.key !== 'super_admin'));
+const visibleUsers = computed(() => users.value.filter((u) => u.role !== 'super_admin'));
+
+function makeUsernamePreview(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  const clean = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const first = clean(parts[0] || 'user');
+  const last = clean(parts[parts.length - 1] || first);
+  if (!last || last === first) return `Yeha-${first || 'user'}`;
+  return `Yeha-${first}.${last}`;
+}
+const usernamePreview = computed(() => makeUsernamePreview(userForm.value.name));
+
 const selectedRoleKey = ref('company_admin');
 const showRoleForm = ref(false);
 const editingRoleKey = ref(null);
@@ -31,6 +44,7 @@ const rbacModules = [
   'call_center',
   'drivers',
   'passengers',
+  'employers',
   'rides',
   'deliveries',
   'finance',
@@ -59,8 +73,9 @@ async function loadSecurityData() {
     settingsService.listRoles(),
   ]);
   roles.value = roleList;
-  if (!roles.value.some((r) => r.key === selectedRoleKey.value)) {
-    selectedRoleKey.value = roles.value[0]?.key || '';
+  const selectable = roles.value.filter((r) => r.key !== 'super_admin');
+  if (!selectable.some((r) => r.key === selectedRoleKey.value)) {
+    selectedRoleKey.value = selectable[0]?.key || '';
   }
 }
 
@@ -87,7 +102,7 @@ async function createUser() {
       await settingsService.createUser({ ...userForm.value });
       toastStore.push({ title: 'User created', description: userForm.value.email, variant: 'success' });
     }
-    userForm.value = { name: '', email: '', phone: '', role: roles.value[0]?.key || 'company_admin', password: '', status: 'active' };
+    userForm.value = { name: '', email: '', phone: '', role: (assignableRoles.value[0]?.key || 'company_admin'), password: '', status: 'active' };
     editingUserId.value = null;
     await loadUsers();
   } catch (e) {
@@ -102,7 +117,7 @@ function startEditUser(u) {
 
 function cancelEditUser() {
   editingUserId.value = null;
-  userForm.value = { name: '', email: '', phone: '', role: roles.value[0]?.key || 'company_admin', password: '', status: 'active' };
+  userForm.value = { name: '', email: '', phone: '', role: (assignableRoles.value[0]?.key || 'company_admin'), password: '', status: 'active' };
 }
 
 async function toggleUserStatus(u) {
@@ -256,6 +271,11 @@ watch(() => tenantStore.activeCompanyId, () => {
             <input v-model="userForm.name" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
           </div>
           <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Username (auto)</label>
+            <input :value="editingUserId ? (users.find(u => u.id === editingUserId)?.username || usernamePreview) : usernamePreview" type="text" disabled class="mt-1 w-full rounded-lg border border-neutral-200 bg-neutral-100 px-3 py-2 text-sm text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300" />
+            <p class="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">Generated as <span class="font-semibold">Yeha-firstname.lastname</span>. Use this for login.</p>
+          </div>
+          <div>
             <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Email</label>
             <input v-model="userForm.email" type="email" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
           </div>
@@ -266,7 +286,7 @@ watch(() => tenantStore.activeCompanyId, () => {
           <div>
             <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Role</label>
             <select v-model="userForm.role" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white">
-              <option v-for="r in roles" :key="r.key" :value="r.key">{{ r.name }}</option>
+              <option v-for="r in assignableRoles" :key="r.key" :value="r.key">{{ r.name }}</option>
             </select>
           </div>
           <div>
@@ -290,11 +310,12 @@ watch(() => tenantStore.activeCompanyId, () => {
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
           <thead class="border-b border-neutral-200 dark:border-neutral-800">
-            <tr><th class="py-2 pr-4">Name</th><th class="py-2 pr-4">Email</th><th class="py-2 pr-4">Role</th><th class="py-2 pr-4">Status</th><th class="py-2 pr-4">Actions</th></tr>
+            <tr><th class="py-2 pr-4">Name</th><th class="py-2 pr-4">Username</th><th class="py-2 pr-4">Email</th><th class="py-2 pr-4">Role</th><th class="py-2 pr-4">Status</th><th class="py-2 pr-4">Actions</th></tr>
           </thead>
           <tbody>
-            <tr v-for="u in users" :key="u.id" class="border-b border-neutral-100 dark:border-neutral-800">
+            <tr v-for="u in visibleUsers" :key="u.id" class="border-b border-neutral-100 dark:border-neutral-800">
               <td class="py-2 pr-4">{{ u.name }}</td>
+              <td class="py-2 pr-4 font-medium text-neutral-900 dark:text-neutral-100">{{ u.username || '-' }}</td>
               <td class="py-2 pr-4">{{ u.email }}</td>
               <td class="py-2 pr-4">{{ roles.find((r) => r.key === u.role)?.name || u.role }}</td>
               <td class="py-2 pr-4">
@@ -309,7 +330,7 @@ watch(() => tenantStore.activeCompanyId, () => {
             </tr>
           </tbody>
         </table>
-        <p v-if="!users.length" class="py-4 text-neutral-500 text-sm">No users yet.</p>
+        <p v-if="!visibleUsers.length" class="py-4 text-neutral-500 text-sm">No users yet.</p>
       </div>
     </div>
 
@@ -318,7 +339,7 @@ watch(() => tenantStore.activeCompanyId, () => {
       <div class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
         <div>
           <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Roles &amp; Permission Matrix</h2>
-          <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Create roles manually (e.g. Accountant, Super Admin, Call Center), edit role names, and control feature permissions.</p>
+          <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Create roles manually (e.g. Accountant, Call Center), edit role names, and control feature permissions. Super admin is managed from environment configuration.</p>
         </div>
 
         <div class="mt-5 grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">

@@ -2,11 +2,19 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
+  AlertCircle,
   ChevronLeft,
   ChevronRight,
+  Download,
+  FileJson,
   Loader2,
+  MapPinned,
+  Pencil,
+  Plus,
+  Search,
   Star,
   Trash2,
+  Upload,
 } from 'lucide-vue-next';
 import SlideDrawer from '@/components/common/SlideDrawer.vue';
 import { placeService } from '@/modules/places/services/placeService';
@@ -163,6 +171,126 @@ async function remove() {
   }
 }
 
+const importOpen = ref(false);
+const importMode = ref('skip'); // skip | update
+const importFileName = ref('');
+const importItems = ref([]);
+const importParsing = ref(false);
+const importRunning = ref(false);
+const importError = ref(null);
+const importResult = ref(null);
+const importInputRef = ref(null);
+
+function openImport() {
+  importOpen.value = true;
+  importMode.value = 'skip';
+  importFileName.value = '';
+  importItems.value = [];
+  importError.value = null;
+  importResult.value = null;
+  if (importInputRef.value) importInputRef.value.value = '';
+}
+
+function closeImport() {
+  if (importRunning.value) return;
+  importOpen.value = false;
+}
+
+function triggerImportPick() {
+  importInputRef.value?.click();
+}
+
+function normalizeImportedItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = String(raw.name ?? raw.Name ?? '').trim();
+  const lat = raw.latitude ?? raw.lat ?? raw.Latitude;
+  const lng = raw.longitude ?? raw.lng ?? raw.lon ?? raw.Longitude;
+  if (!name || lat === undefined || lat === null || lng === undefined || lng === null || lat === '' || lng === '') return null;
+  return {
+    id: raw.id ?? raw.ID ?? undefined,
+    name,
+    name_tig: raw.name_tig ?? raw.nameTig ?? raw.name_tigrinya ?? raw.nameTigrinya ?? null,
+    category: String(raw.category ?? raw.Category ?? 'general').trim() || 'general',
+    subcategory: raw.subcategory ?? raw.sub_category ?? raw.subCategory ?? null,
+    latitude: Number(lat),
+    longitude: Number(lng),
+    is_suggested: Boolean(raw.is_suggested ?? raw.isSuggested ?? raw.suggested ?? false),
+    is_active: raw.is_active === undefined && raw.isActive === undefined && raw.active === undefined
+      ? true
+      : Boolean(raw.is_active ?? raw.isActive ?? raw.active),
+  };
+}
+
+async function handleImportFile(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  importFileName.value = file.name;
+  importParsing.value = true;
+  importError.value = null;
+  importResult.value = null;
+  importItems.value = [];
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const list = Array.isArray(parsed)
+      ? parsed
+      : (Array.isArray(parsed?.items)
+        ? parsed.items
+        : (Array.isArray(parsed?.data)
+          ? parsed.data
+          : (Array.isArray(parsed?.places) ? parsed.places : [])));
+    const normalized = list.map(normalizeImportedItem).filter(Boolean);
+    if (normalized.length === 0) {
+      importError.value = 'No valid places found in the JSON file. Expected an array with name, latitude, longitude.';
+    } else {
+      importItems.value = normalized;
+    }
+  } catch (e) {
+    importError.value = 'Could not parse JSON file. ' + (e?.message || '');
+  } finally {
+    importParsing.value = false;
+  }
+}
+
+function exportJson() {
+  const data = places.value.map((p) => ({
+    id: p.id,
+    name: p.name,
+    name_tig: p.nameTig ?? null,
+    category: p.category,
+    subcategory: p.subcategory ?? null,
+    latitude: p.latitude,
+    longitude: p.longitude,
+    is_suggested: !!p.isSuggested,
+    is_active: !!p.isActive,
+  }));
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `places-export-page-${page.value}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function runImport() {
+  if (importItems.value.length === 0 || importRunning.value) return;
+  importRunning.value = true;
+  importError.value = null;
+  importResult.value = null;
+  try {
+    const result = await placeService.importJson(importItems.value, importMode.value);
+    importResult.value = result?.data ?? result;
+    toastStore.push({ title: result?.message || 'Import completed', variant: 'success' });
+    await Promise.all([loadPlaces(), loadCategories()]);
+  } catch (err) {
+    importError.value = err?.message || 'Import failed.';
+    toastStore.push({ title: importError.value, variant: 'error' });
+  } finally {
+    importRunning.value = false;
+  }
+}
+
 function validate() {
   Object.keys(errors).forEach((key) => delete errors[key]);
   if (!form.name.trim()) errors.name = t('places.required');
@@ -269,14 +397,32 @@ onBeforeUnmount(() => clearTimeout(searchTimer));
           {{ t('places.subtitle') }}
         </p>
       </div>
-      <button
-        type="button"
-        @click="openCreate"
-        class="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-semibold text-amber-400 dark:bg-amber-400 dark:text-neutral-950"
-      >
-        <Plus class="h-3.5 w-3.5" />
-        <span>{{ t('places.addPlace') }}</span>
-      </button>
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          @click="exportJson"
+          class="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-xs font-semibold text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white dark:hover:bg-neutral-800"
+        >
+          <Download class="h-3.5 w-3.5" />
+          <span>Export JSON</span>
+        </button>
+        <button
+          type="button"
+          @click="openImport"
+          class="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-xs font-semibold text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white dark:hover:bg-neutral-800"
+        >
+          <Upload class="h-3.5 w-3.5" />
+          <span>Import JSON</span>
+        </button>
+        <button
+          type="button"
+          @click="openCreate"
+          class="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-semibold text-amber-400 dark:bg-amber-400 dark:text-neutral-950"
+        >
+          <Plus class="h-3.5 w-3.5" />
+          <span>{{ t('places.addPlace') }}</span>
+        </button>
+      </div>
     </div>
 
     <!-- Filters -->
@@ -571,6 +717,145 @@ onBeforeUnmount(() => clearTimeout(searchTimer));
         </div>
       </form>
     </SlideDrawer>
+
+    <!-- Import JSON Modal -->
+    <Teleport to="body">
+      <Transition
+        name="modal"
+        enter-active-class="transition duration-200 ease-out"
+        leave-active-class="transition duration-150 ease-in"
+        enter-from-class="opacity-0"
+        leave-to-class="opacity-0"
+      >
+        <div
+          v-if="importOpen"
+          class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"
+          @click.self="closeImport"
+        >
+          <div class="mx-4 w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl dark:bg-neutral-900" role="dialog" aria-modal="true">
+            <div class="flex items-start justify-between gap-4">
+              <div class="flex items-start gap-3">
+                <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                  <FileJson class="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 class="text-base font-bold text-neutral-950 dark:text-white">Import places from JSON</h3>
+                  <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
+                    Upload a <span class="font-semibold">.json</span> file (array of places). Supported fields: name, name_tig/nameTig, category, subcategory, latitude/lat, longitude/lng, is_suggested, is_active.
+                  </p>
+                </div>
+              </div>
+              <button type="button" class="text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white" @click="closeImport">
+                <X class="h-5 w-5" />
+              </button>
+            </div>
+
+            <div class="mt-5 space-y-4">
+              <input ref="importInputRef" type="file" accept=".json,application/json" class="hidden" @change="handleImportFile" />
+
+              <div class="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-2 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-xs font-semibold text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:hover:bg-neutral-800"
+                  @click="triggerImportPick"
+                  :disabled="importRunning"
+                >
+                  <Upload class="h-3.5 w-3.5" />
+                  <span>{{ importFileName ? 'Choose another file' : 'Choose JSON file' }}</span>
+                </button>
+                <div v-if="importFileName" class="min-w-0 text-xs text-neutral-700 dark:text-neutral-300">
+                  <span class="font-semibold text-neutral-950 dark:text-white">{{ importFileName }}</span>
+                  <span v-if="importItems.length" class="ml-2 tabular-nums">· {{ importItems.length }} valid place(s) detected</span>
+                </div>
+              </div>
+
+              <div class="rounded-xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950/60">
+                <p class="text-xs font-bold text-neutral-900 dark:text-white">Import mode</p>
+                <div class="mt-2 flex flex-wrap gap-4 text-sm">
+                  <label class="inline-flex items-center gap-2 text-neutral-800 dark:text-neutral-200">
+                    <input v-model="importMode" type="radio" value="skip" class="accent-amber-500" :disabled="importRunning" />
+                    <span>Skip duplicates (safe)</span>
+                  </label>
+                  <label class="inline-flex items-center gap-2 text-neutral-800 dark:text-neutral-200">
+                    <input v-model="importMode" type="radio" value="update" class="accent-amber-500" :disabled="importRunning" />
+                    <span>Update existing matches</span>
+                  </label>
+                </div>
+                <p class="mt-2 text-[11px] text-neutral-600 dark:text-neutral-400">
+                  Duplicates are matched by <span class="font-semibold">id</span>, or by same name + same coordinates.
+                </p>
+              </div>
+
+              <div v-if="importParsing" class="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300">
+                <Loader2 class="h-4 w-4 animate-spin" />
+                <span>Reading file…</span>
+              </div>
+
+              <div v-if="importError" class="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+                <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{{ importError }}</span>
+              </div>
+
+              <div v-if="importResult" class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+                <p class="font-semibold">Import result</p>
+                <p class="mt-1 text-xs">
+                  Created: <span class="font-semibold tabular-nums">{{ importResult.created ?? 0 }}</span>
+                  <span class="mx-2 text-neutral-400">|</span>
+                  Updated: <span class="font-semibold tabular-nums">{{ importResult.updated ?? 0 }}</span>
+                  <span class="mx-2 text-neutral-400">|</span>
+                  Skipped: <span class="font-semibold tabular-nums">{{ importResult.skipped ?? 0 }}</span>
+                  <span v-if="importResult.errorCount" class="mx-2 text-neutral-400">|</span>
+                  <span v-if="importResult.errorCount">Errors: <span class="font-semibold tabular-nums">{{ importResult.errorCount }}</span></span>
+                </p>
+              </div>
+
+              <div v-if="importItems.length > 0" class="max-h-44 overflow-auto rounded-lg border border-neutral-200 dark:border-neutral-800">
+                <table class="w-full text-left text-xs">
+                  <thead class="sticky top-0 bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
+                    <tr>
+                      <th class="px-3 py-2 font-semibold">Name</th>
+                      <th class="px-3 py-2 font-semibold">Category</th>
+                      <th class="px-3 py-2 font-semibold">Coordinates</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800">
+                    <tr v-for="(item, idx) in importItems.slice(0, 20)" :key="idx" class="text-neutral-800 dark:text-neutral-200">
+                      <td class="px-3 py-2 font-medium">{{ item.name }}</td>
+                      <td class="px-3 py-2">{{ item.category }}</td>
+                      <td class="px-3 py-2 tabular-nums">{{ Number(item.latitude).toFixed(5) }}, {{ Number(item.longitude).toFixed(5) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <div v-if="importItems.length > 20" class="border-t border-neutral-200 px-3 py-2 text-[11px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-400">
+                  Showing first 20 of {{ importItems.length }} items.
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                :disabled="importRunning"
+                @click="closeImport"
+              >
+                {{ importRunning ? 'Please wait…' : 'Close' }}
+              </button>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-4 py-2 text-xs font-semibold text-amber-400 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950"
+                :disabled="importRunning || importParsing || importItems.length === 0"
+                @click="runImport"
+              >
+                <Loader2 v-if="importRunning" class="h-3.5 w-3.5 animate-spin" />
+                <Upload v-else class="h-3.5 w-3.5" />
+                <span>Import {{ importItems.length ? `(${importItems.length})` : '' }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
 
     <!-- Modern Delete Confirmation Modal -->
     <Teleport to="body">

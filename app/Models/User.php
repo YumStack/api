@@ -17,6 +17,7 @@ class User extends Authenticatable
         'id',
         'company_id',
         'name',
+        'username',
         'email',
         'phone',
         'role',

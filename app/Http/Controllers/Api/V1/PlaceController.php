@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\Place;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -435,6 +436,156 @@ class PlaceController extends Controller
         Cache::forget('places:categories');
 
         return response()->json(['ok' => true, 'message' => 'Place deleted.']);
+    }
+
+    /**
+     * Bulk import places from a JSON payload.
+     * Accepts: { items: [...], mode: "skip"|"update" } or a raw array.
+     * Each item supports: id, name, name_tig/nameTig, category, subcategory,
+     * latitude/lat, longitude/lng, is_suggested/isSuggested, is_active/isActive.
+     */
+    public function import(Request $request): JsonResponse
+    {
+        $payload = $request->all();
+        $items = $payload['items'] ?? $payload['data'] ?? $payload['places'] ?? $payload;
+        $mode = strtolower((string) ($payload['mode'] ?? 'skip')); // skip | update
+        if (! in_array($mode, ['skip', 'update'], true)) {
+            $mode = 'skip';
+        }
+
+        if (! is_array($items)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Invalid import payload: expected a JSON array of places.',
+            ], 422);
+        }
+
+        // If a single associative object was sent, wrap it.
+        if ($items !== [] && ! array_is_list($items)) {
+            // Could be {items: {...}} by mistake; treat as single item only if it looks like a place.
+            $items = isset($items['name']) || isset($items['latitude']) || isset($items['lat']) ? [$items] : [];
+        }
+
+        $limit = 5000;
+        if (count($items) > $limit) {
+            return response()->json([
+                'ok' => false,
+                'message' => "Too many items. Maximum {$limit} places per import.",
+            ], 422);
+        }
+
+        $created = 0;
+        $updated = 0;
+        $skipped = 0;
+        $errors = [];
+
+        foreach ($items as $index => $raw) {
+            if (! is_array($raw)) {
+                $skipped++;
+                $errors[] = ['index' => $index, 'message' => 'Item is not an object.'];
+                continue;
+            }
+
+            $name = trim((string) ($raw['name'] ?? ''));
+            $category = trim((string) ($raw['category'] ?? 'general'));
+            $lat = $raw['latitude'] ?? $raw['lat'] ?? null;
+            $lng = $raw['longitude'] ?? $raw['lng'] ?? $raw['lon'] ?? null;
+
+            if ($name === '' || $lat === null || $lng === null || $lat === '' || $lng === '') {
+                $skipped++;
+                $errors[] = ['index' => $index, 'name' => $name, 'message' => 'Missing required name/latitude/longitude.'];
+                continue;
+            }
+
+            $lat = (float) $lat;
+            $lng = (float) $lng;
+            if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180) {
+                $skipped++;
+                $errors[] = ['index' => $index, 'name' => $name, 'message' => 'Invalid coordinates.'];
+                continue;
+            }
+
+            $id = isset($raw['id']) && trim((string) $raw['id']) !== '' ? trim((string) $raw['id']) : null;
+            $nameTig = $this->nullableString($raw['name_tig'] ?? $raw['nameTig'] ?? $raw['name_tigrinya'] ?? null);
+            $subcategory = $this->nullableString($raw['subcategory'] ?? $raw['sub_category'] ?? null);
+            $isSuggested = filter_var($raw['is_suggested'] ?? $raw['isSuggested'] ?? $raw['suggested'] ?? false, FILTER_VALIDATE_BOOL);
+            $isActive = filter_var($raw['is_active'] ?? $raw['isActive'] ?? ($raw['active'] ?? true), FILTER_VALIDATE_BOOL);
+
+            $attrs = [
+                'name' => $name,
+                'name_tig' => $nameTig,
+                'category' => $category !== '' ? $category : 'general',
+                'subcategory' => $subcategory,
+                'latitude' => $lat,
+                'longitude' => $lng,
+                'is_suggested' => $isSuggested,
+                'is_active' => $isActive,
+            ];
+
+            $existing = null;
+            if ($id) {
+                $existing = Place::find($id);
+            }
+            if (! $existing) {
+                // Dedupe by same name + very close coordinates to avoid double imports.
+                $existing = Place::query()
+                    ->where('name', $name)
+                    ->whereBetween('latitude', [$lat - 0.00005, $lat + 0.00005])
+                    ->whereBetween('longitude', [$lng - 0.00005, $lng + 0.00005])
+                    ->first();
+            }
+
+            if ($existing) {
+                if ($mode === 'update') {
+                    $existing->fill($attrs);
+                    // Preserve original id.
+                    $existing->save();
+                    $updated++;
+                } else {
+                    $skipped++;
+                }
+                continue;
+            }
+
+            $attrs['id'] = $id ?: ('place_' . Str::lower(Str::random(10)));
+            // Ensure unique id.
+            while (Place::where('id', $attrs['id'])->exists()) {
+                $attrs['id'] = 'place_' . Str::lower(Str::random(10));
+            }
+
+            Place::create($attrs);
+            $created++;
+        }
+
+        Cache::forget('places:categories');
+
+        try {
+            $actor = $request->user();
+            AuditLog::create([
+                'id' => (string) Str::uuid(),
+                'company_id' => $actor?->company_id,
+                'actor_name' => $actor?->name ?? 'System',
+                'actor_role' => $actor?->role ?? 'system',
+                'action' => 'places.imported',
+                'resource' => 'places:import',
+                'details' => "Imported places JSON (mode={$mode}): created {$created}, updated {$updated}, skipped {$skipped}, errors " . count($errors),
+                'ip_address' => $request->ip(),
+            ]);
+        } catch (\Throwable $e) {
+            // Do not block import result if audit write fails.
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => "Import finished. Created {$created}, updated {$updated}, skipped {$skipped}.",
+            'data' => [
+                'created' => $created,
+                'updated' => $updated,
+                'skipped' => $skipped,
+                'errors' => array_slice($errors, 0, 50),
+                'errorCount' => count($errors),
+            ],
+        ]);
     }
 
     private function validated(Request $request, bool $creating): array

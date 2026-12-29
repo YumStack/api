@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\RouteController;
 use App\Http\Controllers\Api\V1\PassengerController;
 use App\Http\Controllers\Api\V1\PlaceController;
+use App\Http\Controllers\Api\V1\EmployerController;
 use App\Http\Controllers\Api\V1\RideController;
 use App\Http\Controllers\Api\V1\SettingController;
 use App\Http\Controllers\Api\V1\SupportController;
@@ -168,7 +169,25 @@ Route::prefix('v1')->group(function () {
         Route::get('notification-templates', [NotificationController::class, 'templates']);
 
         Route::post('device-token', [DeviceTokenController::class, 'storeAdminToken']);
+        // Employers (ERP)
+        Route::get('employers/stats', [EmployerController::class, 'stats']);
+        Route::get('employers/audit-logs', [EmployerController::class, 'auditLogs']);
+        Route::get('employers', [EmployerController::class, 'index']);
+        Route::post('employers', [EmployerController::class, 'store']);
+        Route::get('employers/{employer}', [EmployerController::class, 'show']);
+        Route::patch('employers/{employer}', [EmployerController::class, 'update']);
+        Route::delete('employers/{employer}', [EmployerController::class, 'destroy']);
+        Route::get('employers/{employer}/departments', [EmployerController::class, 'departments']);
+        Route::post('employers/{employer}/departments', [EmployerController::class, 'storeDepartment']);
+        Route::patch('employers/{employer}/departments/{department}', [EmployerController::class, 'updateDepartment']);
+        Route::delete('employers/{employer}/departments/{department}', [EmployerController::class, 'destroyDepartment']);
+        Route::get('employers/{employer}/employees', [EmployerController::class, 'employees']);
+        Route::post('employers/{employer}/employees', [EmployerController::class, 'storeEmployee']);
+        Route::patch('employers/{employer}/employees/{employee}', [EmployerController::class, 'updateEmployee']);
+        Route::delete('employers/{employer}/employees/{employee}', [EmployerController::class, 'destroyEmployee']);
+
         Route::post('places', [PlaceController::class, 'store']);
+        Route::post('places/import', [PlaceController::class, 'import']);
         Route::patch('places/{place}', [PlaceController::class, 'update']);
         Route::delete('places/{place}', [PlaceController::class, 'destroy']);
         Route::patch('fares/{category}', [FareController::class, 'update']);
@@ -221,3 +240,5 @@ Route::prefix('v1')->group(function () {
         });
     });
 });
+
+
