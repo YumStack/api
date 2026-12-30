@@ -353,7 +353,7 @@ async function handleCreateDriver() {
   const missingDoc = requiredDocKeys.find((k) => !newDriver.value[k]);
   if (missingDoc) {
     const label = (docOptions.find(d=>d.value===missingDoc)?.label) || missingDoc;
-    toastStore.push({ title: 'Missing document', description: ${label} is required., variant: 'warning' }); return;
+    toastStore.push({ title: 'Missing document', description: `${label} is required.`, variant: 'warning' }); return;
   }
 
   const created = await driverService.create(tenantStore.activeCompanyId, {
