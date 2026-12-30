@@ -329,6 +329,7 @@ class DriverController extends Controller
             'driverLicenseImage' => 'driverLicenseImage',
             'driverLicenseBackImage' => 'driverLicenseBackImage',
             'libreImage' => 'libreImage',
+            'insuranceImage' => 'insuranceImage',
             'nationalIdFrontImage' => 'nationalIdFrontImage',
             'nationalIdBackImage' => 'nationalIdBackImage',
         ];
@@ -366,7 +367,7 @@ class DriverController extends Controller
             'vehicleModelYear' => ['nullable', 'string', 'max:10'],
             'vehicleColor' => ['nullable', 'string', 'max:50'],
             'plateNumber' => ['required', 'string', 'max:50'],
-            'drivingLicenseNumber' => ['nullable', 'string', 'max:100'],
+            'drivingLicenseNumber' => ['required', 'string', 'max:100'],
             'vehicleType' => ['sometimes', 'string', 'max:50'],
             'serviceTypes' => ['nullable', 'array'],
             'serviceTypes.*' => ['string', Rule::in(['ride', 'delivery', 'carwash'])],
@@ -378,6 +379,7 @@ class DriverController extends Controller
             'driverLicenseImage' => ['nullable', 'file', 'image', 'max:5120'],
             'driverLicenseBackImage' => ['nullable', 'file', 'image', 'max:5120'],
             'libreImage' => ['nullable', 'file', 'image', 'max:5120'],
+            'insuranceImage' => ['nullable', 'file', 'image', 'max:5120'],
             'nationalIdFrontImage' => ['nullable', 'file', 'image', 'max:5120'],
             'nationalIdBackImage' => ['nullable', 'file', 'image', 'max:5120'],
         ]);
@@ -414,6 +416,7 @@ class DriverController extends Controller
             'driverLicenseImage' => 'driver_license_image',
             'driverLicenseBackImage' => 'driver_license_back_image',
             'libreImage' => 'libre_image',
+            'insuranceImage' => 'insurance_image',
             'nationalIdFrontImage' => 'national_id_front_image',
             'nationalIdBackImage' => 'national_id_back_image',
         ];
@@ -475,7 +478,7 @@ class DriverController extends Controller
             'reason' => ['nullable', 'string', 'max:1000'],
             'verificationNote' => ['nullable', 'string', 'max:1000'],
             'requestedDocumentCategories' => ['nullable', 'array'],
-            'requestedDocumentCategories.*' => ['string', 'in:profileImage,nationalIdFrontImage,nationalIdBackImage,driverLicenseImage,driverLicenseBackImage,libreImage,carImage'],
+            'requestedDocumentCategories.*' => ['string', 'in:profileImage,nationalIdFrontImage,nationalIdBackImage,driverLicenseImage,driverLicenseBackImage,libreImage,insuranceImage,carImage'],
         ]);
 
         $driver = Driver::findOrFail($id);

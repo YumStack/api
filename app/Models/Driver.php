@@ -35,6 +35,7 @@ class Driver extends Model
         'driver_license_image',
         'driver_license_back_image',
         'libre_image',
+        'insurance_image',
         'national_id_front_image',
         'national_id_back_image',
         'vehicle_model',

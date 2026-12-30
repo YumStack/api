@@ -44,6 +44,7 @@ class DriverDocumentStorageService
         'driverLicenseImage' => ['driver_license_image', 'driving_license_front', 'jpg', true, true],
         'driverLicenseBackImage' => ['driver_license_back_image', 'driving_license_back', 'jpg', true, true],
         'libreImage' => ['libre_image', 'vehicle_registration', 'pdf', true, false],
+        'insuranceImage' => ['insurance_image', 'insurance', 'jpg', true, true],
         'carImage' => ['car_image', 'vehicle', 'webp', false, true],
     ];
 
@@ -54,6 +55,7 @@ class DriverDocumentStorageService
         'driverLicenseImage' => 'driving_license_front',
         'driverLicenseBackImage' => 'driving_license_back',
         'libreImage' => 'vehicle_registration',
+        'insuranceImage' => 'insurance',
         'carImage' => 'vehicle_photo',
     ];
 

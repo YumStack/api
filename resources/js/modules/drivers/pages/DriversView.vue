@@ -39,6 +39,7 @@ const docOptions = [
   { value: 'nationalIdBackImage', label: 'National ID back' },
   { value: 'driverLicenseImage', label: 'Driving license' },
   { value: 'libreImage', label: 'Vehicle registration document' },
+  { value: 'insuranceImage', label: 'Insurance photo' },
   { value: 'carImage', label: 'Vehicle photo' },
 ];
 const mapDriver = ref(null);
@@ -68,6 +69,7 @@ const newDriver = ref({
   carImage: null,
   driverLicenseImage: null,
   libreImage: null,
+  insuranceImage: null,
   nationalIdFrontImage: null,
   nationalIdBackImage: null,
 });
@@ -77,7 +79,7 @@ const passwordError = ref('');
 
 const vehicleTypeOptions = ['sedan','hatchback','suv','pickup','van','minibus','bajaj','motorcycle'];
 const modelYears = (() => { const end = new Date().getFullYear() + 1; const arr=[]; for(let y=end; y>=1990; y--) arr.push(String(y)); return arr; })();
-const requiredDocKeys = ['profileImage','nationalIdFrontImage','nationalIdBackImage','driverLicenseImage','libreImage','carImage'];
+const requiredDocKeys = ['profileImage','nationalIdFrontImage','nationalIdBackImage','driverLicenseImage','libreImage','insuranceImage','carImage'];
 
 function normalizeEthiopianPhone(value) {
   let phone = String(value || '').replace(/[\s\-()]+/g, '').trim();
@@ -379,6 +381,7 @@ async function handleCreateDriver() {
     carImage: newDriver.value.carImage,
     driverLicenseImage: newDriver.value.driverLicenseImage,
     libreImage: newDriver.value.libreImage,
+    insuranceImage: newDriver.value.insuranceImage,
     nationalIdFrontImage: newDriver.value.nationalIdFrontImage,
     nationalIdBackImage: newDriver.value.nationalIdBackImage,
     documents: [
@@ -396,7 +399,7 @@ async function handleCreateDriver() {
     vehicleBrand: '', vehicleModel: '', vehicleYear: String(new Date().getFullYear() + 1), vehicleColor: '',
     plateNumber: 'TG-', vehicleType: 'sedan', drivingLicenseNumber: '',
     serviceTypes: ['ride'], password: '', confirmPassword: '',
-    profileImage: null, carImage: null, driverLicenseImage: null, libreImage: null, nationalIdFrontImage: null, nationalIdBackImage: null,
+    profileImage: null, carImage: null, driverLicenseImage: null, libreImage: null, insuranceImage: null, nationalIdFrontImage: null, nationalIdBackImage: null,
   };
   toastStore.push({ title: created.name, description: t('drivers.registerDriver'), variant: 'success' });
 }
@@ -917,6 +920,10 @@ onBeforeUnmount(() => {
           <div>
             <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Vehicle Registration (Libre) *</label>
             <input type="file" accept="image/*" @change="setFile('libreImage', )" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
+          </div>
+<div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Insurance Photo *</label>
+            <input type="file" accept="image/*" @change="setFile('insuranceImage', )" class="mt-1 block w-full text-xs text-neutral-700 dark:text-neutral-200 file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-amber-300" />
           </div>
           <div>
             <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">National ID (Front) *</label>
