@@ -97,9 +97,9 @@ class FareSetting extends Model
             }
         }
 
-        // Fallback to legacy/default active category.
+        // Fallback to default active category (Yeha-Normal preferred).
         return static::where('is_active', true)
-            ->orderByRaw("CASE WHEN category = 'ride_standard' THEN 0 ELSE 1 END")
+            ->orderByRaw("CASE WHEN category = 'yeha_normal' THEN 0 WHEN category = 'ride_standard' THEN 1 ELSE 2 END")
             ->orderBy('sort_order')
             ->orderBy('label')
             ->first();

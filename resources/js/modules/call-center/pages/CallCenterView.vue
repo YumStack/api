@@ -169,7 +169,8 @@ async function loadFareCategories() {
     const cats = await callCenterService.getFareCategories();
     fareCategories.value = Array.isArray(cats) ? cats : (cats?.data || []);
     if (!form.category && fareCategories.value.length > 0) {
-      form.category = fareCategories.value[0].category || fareCategories.value[0].name || '';
+      const preferred = fareCategories.value.find((c) => c.category === 'yeha_normal') || fareCategories.value[0];
+      form.category = preferred.category || preferred.name || '';
     }
   } catch (err) {
     console.warn('Failed to load fare categories:', err);
@@ -289,7 +290,7 @@ function resetForm(clearReceipt = false) {
   form.pickup = null;
   form.destination = null;
   form.serviceType = 'ride';
-  form.category = fareCategories.value.find((c) => c.category === 'ride_standard')?.category || fareCategories.value[0]?.category || '';
+  form.category = fareCategories.value.find((c) => c.category === 'yeha_normal')?.category || fareCategories.value[0]?.category || '';
   form.paymentMethod = 'cash';
   form.driverId = '';
   form.notes = '';
@@ -749,8 +750,8 @@ function buildFareBreakdown(route, cat) {
   const driverEarnings = Number(((commissionPercent / 100) * fareAmount).toFixed(2));
   return {
     currency: cat?.currency || 'ETB',
-    category: cat?.category || 'ride_standard',
-    label: cat?.label || 'Standard',
+    category: cat?.category || 'yeha_normal',
+    label: cat?.label || 'Yeha-Normal',
     distanceKm: Number(dist.toFixed(2)),
     durationMin: dur,
     baseFare: base,
@@ -805,8 +806,8 @@ async function recalculateRouteAndFare() {
     const cat = fareCategories.value.find((c) => c.category === form.category) || fareCategories.value[0];
     fareBreakdown.value = cat ? buildFareBreakdown(route, cat) : {
       currency: 'ETB',
-      category: form.category || 'ride_standard',
-      label: 'Standard',
+      category: form.category || 'yeha_normal',
+      label: 'Yeha-Normal',
       distanceKm: route.distanceKm,
       durationMin,
       baseFare: 0, perKm: 0, perMinute: 0, distanceFare: 0, timeFare: 0,

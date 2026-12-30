@@ -229,8 +229,8 @@ onMounted(async () => { await load(); await refreshNow(); });
     <div class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
       <div class="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Fare &amp; Commission Schedules</h2>
-          <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Time-based fares (Africa/Addis_Ababa). Each schedule has independent base, per-km, per-minute, and commission.</p>
+          <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Fare &amp; Commission Rules</h2>
+          <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Configure Yeha fare categories manually. Each category has independent base fare, per-km, per-minute, and commission. (Default: Yeha-Normal)</p>
           <p class="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">Current server time (Gregorian): {{ nowGregorian || '—' }} · Ethiopian: {{ nowEth || '—' }} · Active: <span class="font-semibold text-emerald-700 dark:text-emerald-400">{{ currentCategory || '—' }}</span></p>
         </div>
         <button type="button" class="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-semibold dark:border-neutral-700" @click="resetForm">New schedule</button>
@@ -276,7 +276,7 @@ onMounted(async () => { await load(); await refreshNow(); });
               </td>
             </tr>
             <tr v-if="!loading && schedules.length === 0">
-              <td colspan="9" class="py-6 text-center text-neutral-500">No fare schedules found.</td>
+              <td colspan="9" class="py-6 text-center text-neutral-500">No fare rules found.</td>
             </tr>
           </tbody>
         </table>
