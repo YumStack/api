@@ -381,6 +381,7 @@ class DriverAppController extends Controller
             ['doc_type' => 'driver_license', 'status' => $driver->driver_license_image ? 'pending' : 'missing', 'file_url' => $driver->driver_license_image, 'file_name' => $driver->driver_license_image ? 'driver_license' : null],
             ['doc_type' => 'national_id', 'status' => ($driver->national_id_front_image || $driver->national_id_back_image) ? 'pending' : 'missing', 'file_url' => $driver->national_id_front_image ?: $driver->national_id_back_image, 'file_name' => ($driver->national_id_front_image || $driver->national_id_back_image) ? 'national_id' : null],
             ['doc_type' => 'vehicle_libre', 'status' => $driver->libre_image ? 'pending' : 'missing', 'file_url' => $driver->libre_image, 'file_name' => $driver->libre_image ? 'libre' : null],
+            ['doc_type' => 'insurance', 'status' => $driver->insurance_image ? 'pending' : 'missing', 'file_url' => $driver->insurance_image, 'file_name' => $driver->insurance_image ? 'insurance' : null],
         ];
 
         foreach ($defaults as $d) {
