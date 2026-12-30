@@ -127,4 +127,14 @@ export const settingsService = {
     return data.android || data;
   },
 
+  async getSuperAdminAccount() {
+    const { data } = await httpClient.get('/settings/superadmin-account');
+    return data;
+  },
+
+  async updateSuperAdminAccount(payload) {
+    const { data } = await httpClient.put('/settings/superadmin-account', payload);
+    return data;
+  },
+
 };

@@ -38,6 +38,17 @@ const appUpdateForm = ref({
 });
 const savingAppUpdate = ref(false);
 
+const accountForm = ref({
+  name: '',
+  username: '',
+  email: '',
+  currentPassword: '',
+  newPassword: '',
+  newPasswordConfirmation: '',
+});
+const savingAccount = ref(false);
+const showAccountPassword = ref(false);
+
 const auditLogs = ref([]);
 
 function smsStorageKey() {
@@ -93,6 +104,72 @@ async function loadAppUpdateSettings() {
     appUpdateForm.value = { ...appUpdateForm.value, ...data };
   } catch (error) {
     // keep defaults if endpoint unavailable
+  }
+}
+
+async function loadSuperAdminAccount() {
+  if (!authStore.isSuperAdmin) return;
+  try {
+    const data = await settingsService.getSuperAdminAccount();
+    accountForm.value = {
+      ...accountForm.value,
+      name: data.name || '',
+      username: data.username || '',
+      email: data.email || '',
+      currentPassword: '',
+      newPassword: '',
+      newPasswordConfirmation: '',
+    };
+  } catch (error) {
+    // keep defaults
+  }
+}
+
+async function saveSuperAdminAccount() {
+  if (!authStore.isSuperAdmin) return;
+  if (!accountForm.value.currentPassword) {
+    toastStore.push({ title: 'Account', description: 'Current password is required.', variant: 'danger' });
+    return;
+  }
+  if (accountForm.value.newPassword && accountForm.value.newPassword !== accountForm.value.newPasswordConfirmation) {
+    toastStore.push({ title: 'Account', description: 'New password confirmation does not match.', variant: 'danger' });
+    return;
+  }
+
+  savingAccount.value = true;
+  try {
+    const payload = {
+      name: accountForm.value.name,
+      username: accountForm.value.username,
+      email: accountForm.value.email,
+      current_password: accountForm.value.currentPassword,
+    };
+    if (accountForm.value.newPassword) {
+      payload.new_password = accountForm.value.newPassword;
+      payload.new_password_confirmation = accountForm.value.newPasswordConfirmation;
+    }
+    const res = await settingsService.updateSuperAdminAccount(payload);
+
+    const updated = res?.user || res?.account;
+    if (updated && typeof authStore.updateSessionUser === 'function') {
+      authStore.updateSessionUser(updated);
+    } else if (updated) {
+      authStore.user = { ...(authStore.user || {}), ...updated };
+    }
+
+    accountForm.value.currentPassword = '';
+    accountForm.value.newPassword = '';
+    accountForm.value.newPasswordConfirmation = '';
+    toastStore.push({ title: 'Account', description: res?.message || 'Super admin account updated.', variant: 'success' });
+    await loadSuperAdminAccount();
+  } catch (error) {
+    toastStore.push({
+      title: 'Account',
+      description: error?.response?.data?.message || error?.message || 'Could not update account.',
+      variant: 'danger',
+    });
+  } finally {
+    savingAccount.value = false;
   }
 }
 
@@ -171,6 +248,7 @@ onMounted(async () => {
   syncForms();
   void loadSecurityData();
   void loadAppUpdateSettings();
+  void loadSuperAdminAccount();
 });
 
 watch(() => tenantStore.activeCompanyId, () => {
@@ -188,11 +266,12 @@ watch(() => tenantStore.activeCompanyId, () => {
           { key: 'integrations', label: t('settings.integrations') },
           { key: 'app-update', label: 'App Update' },
           { key: 'backups', label: 'Backups' },
+          ...(authStore.isSuperAdmin ? [{ key: 'account', label: 'Admin Account' }] : []),
           { key: 'audit', label: t('settings.auditLogs') },
         ]"
         :key="tab.key"
         type="button"
-        @click="activeTab = tab.key"
+        @click="activeTab = tab.key; if (tab.key === 'account') loadSuperAdminAccount()"
         class="rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap"
         :class="activeTab === tab.key ? 'bg-neutral-950 text-amber-300 dark:bg-amber-400 dark:text-neutral-950' : 'text-neutral-800 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800'"
       >
@@ -419,6 +498,62 @@ watch(() => tenantStore.activeCompanyId, () => {
         >
           Open Backup Settings
         </RouterLink>
+      </div>
+    </div>
+
+    <div v-if="activeTab === 'account' && authStore.isSuperAdmin" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
+      <div class="max-w-2xl">
+        <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Super Admin Account</h2>
+        <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Change the super admin username or password. Your current password is required to save changes.</p>
+
+        <form class="mt-5 space-y-4" @submit.prevent="saveSuperAdminAccount">
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Username</label>
+              <input v-model="accountForm.username" type="text" autocomplete="username" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" placeholder="Yeha.superAdmin" />
+              <p class="mt-1 text-[11px] text-neutral-500">Use this username to sign in.</p>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Display Name</label>
+              <input v-model="accountForm.name" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" placeholder="Super Admin" />
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Email (optional)</label>
+            <input v-model="accountForm.email" type="email" autocomplete="email" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" placeholder="superadmin@yeha.local" />
+          </div>
+
+          <div class="rounded-lg border border-amber-200 bg-amber-50/60 p-4 dark:border-amber-900/50 dark:bg-amber-950/20">
+            <div class="flex items-center justify-between gap-3">
+              <p class="text-xs font-bold text-neutral-900 dark:text-neutral-100">Change Password</p>
+              <button type="button" @click="showAccountPassword = !showAccountPassword" class="text-[11px] font-semibold text-amber-800 hover:underline dark:text-amber-300">
+                {{ showAccountPassword ? 'Hide' : 'Show' }} passwords
+              </button>
+            </div>
+            <div class="mt-3 grid gap-4 sm:grid-cols-2">
+              <div class="sm:col-span-2">
+                <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Current Password <span class="text-rose-600">*</span></label>
+                <input v-model="accountForm.currentPassword" :type="showAccountPassword ? 'text' : 'password'" autocomplete="current-password" required class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">New Password</label>
+                <input v-model="accountForm.newPassword" :type="showAccountPassword ? 'text' : 'password'" autocomplete="new-password" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" placeholder="Leave blank to keep current" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Confirm New Password</label>
+                <input v-model="accountForm.newPasswordConfirmation" :type="showAccountPassword ? 'text' : 'password'" autocomplete="new-password" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" placeholder="Repeat new password" />
+              </div>
+            </div>
+            <p class="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">Leave new password blank if you only want to change the username.</p>
+          </div>
+
+          <div class="flex items-center gap-3 pt-1">
+            <button type="submit" :disabled="savingAccount" class="rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">
+              {{ savingAccount ? 'Saving...' : 'Save Account Changes' }}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
 

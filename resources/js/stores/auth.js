@@ -152,6 +152,12 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function updateSessionUser(nextUser) {
+    if (!nextUser) return;
+    user.value = { ...(user.value || {}), ...nextUser };
+    persistSession();
+  }
+
   async function logout(expired = false) {
     try {
       if (!expired && token.value) {
@@ -207,6 +213,7 @@ export const useAuthStore = defineStore('auth', () => {
     syncRoles,
     login,
     loginDemoRole,
+    updateSessionUser,
     logout,
   };
 });

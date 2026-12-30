@@ -9,6 +9,7 @@ use App\Models\SystemSetting;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -336,6 +337,125 @@ class SettingController extends Controller
 
         SystemSetting::setValue('app_update_android', $next);
         return $this->getAppUpdateSettings($request);
+    }
+
+    public function getSuperAdminAccount(Request $request): JsonResponse
+    {
+        if (! $this->isSuperAdmin($request)) {
+            abort(403, 'Only super admin can access this setting.');
+        }
+
+        $account = \App\Http\Controllers\Api\V1\AuthController::superAdminAccount();
+
+        return response()->json([
+            'name' => $account['name'],
+            'username' => $account['username'],
+            'email' => $account['email'],
+            'hasCustomPassword' => $account['has_custom_password'],
+        ]);
+    }
+
+    public function updateSuperAdminAccount(Request $request): JsonResponse
+    {
+        if (! $this->isSuperAdmin($request)) {
+            abort(403, 'Only super admin can update this setting.');
+        }
+
+        $data = $request->validate([
+            'username' => ['nullable', 'string', 'min:3', 'max:100', 'regex:/^[A-Za-z0-9._@-]+$/'],
+            'name' => ['nullable', 'string', 'max:255'],
+            'email' => ['nullable', 'email', 'max:255'],
+            'current_password' => ['required', 'string'],
+            'new_password' => ['nullable', 'string', 'min:6', 'max:255', 'confirmed'],
+        ]);
+
+        $account = \App\Http\Controllers\Api\V1\AuthController::superAdminAccount();
+        if (! \App\Http\Controllers\Api\V1\AuthController::verifySuperAdminPassword((string) $data['current_password'], $account)) {
+            return response()->json(['message' => 'Current password is incorrect.'], 422);
+        }
+
+        $newUsername = array_key_exists('username', $data) && trim((string) $data['username']) !== ''
+            ? trim((string) $data['username'])
+            : $account['username'];
+        $newName = array_key_exists('name', $data) && trim((string) $data['name']) !== ''
+            ? trim((string) $data['name'])
+            : $account['name'];
+        $newEmail = array_key_exists('email', $data) && trim((string) $data['email']) !== ''
+            ? trim((string) $data['email'])
+            : $account['email'];
+
+        // Prevent username collision with other users.
+        $conflict = User::query()
+            ->where('role', '!=', 'super_admin')
+            ->where(function ($q) use ($newUsername, $newEmail) {
+                $q->where('username', $newUsername)->orWhere('email', $newEmail);
+            })
+            ->exists();
+        if ($conflict) {
+            return response()->json(['message' => 'Username or email is already in use.'], 422);
+        }
+
+        $saved = SystemSetting::getValue('superadmin_account', []);
+        if (!is_array($saved)) $saved = [];
+
+        $saved['username'] = $newUsername;
+        $saved['name'] = $newName;
+        $saved['email'] = $newEmail;
+
+        $passwordHash = $account['password_hash'];
+        $plainForDb = null;
+        if (!empty($data['new_password'])) {
+            $passwordHash = Hash::make((string) $data['new_password']);
+            $saved['password_hash'] = $passwordHash;
+            $plainForDb = (string) $data['new_password'];
+        } elseif (!empty($saved['password_hash'])) {
+            $passwordHash = $saved['password_hash'];
+        }
+
+        $saved['updatedAt'] = now()->toISOString();
+        SystemSetting::setValue('superadmin_account', $saved);
+
+        // Keep the super admin user record in sync.
+        $user = $request->user();
+        if ($user && $user->role === 'super_admin') {
+            $userPayload = [
+                'name' => $newName,
+                'username' => $newUsername,
+                'email' => $newEmail,
+            ];
+            if ($plainForDb !== null) {
+                $userPayload['password'] = $plainForDb; // hashed by model cast
+            } elseif (empty($account['password_hash']) && empty($saved['password_hash'])) {
+                $userPayload['password'] = \App\Http\Controllers\Api\V1\AuthController::SUPERADMIN_DEFAULT_PASSWORD;
+            }
+            $user->forceFill($userPayload)->save();
+        }
+
+        try {
+            AuditLog::create([
+                'id' => (string) Str::uuid(),
+                'company_id' => $request->user()?->company_id,
+                'actor_name' => $request->user()?->name ?? 'Super Admin',
+                'actor_role' => $request->user()?->role ?? 'super_admin',
+                'action' => 'settings.superadmin_account_updated',
+                'resource' => 'superadmin_account',
+                'details' => 'Super admin account credentials updated (username/password).',
+                'ip_address' => $request->ip(),
+            ]);
+        } catch (\Throwable $e) {
+            // Do not block the update if audit write fails.
+        }
+
+        return response()->json([
+            'message' => 'Super admin account updated.',
+            'account' => [
+                'name' => $newName,
+                'username' => $newUsername,
+                'email' => $newEmail,
+                'hasCustomPassword' => !empty($saved['password_hash']),
+            ],
+            'user' => $request->user()?->fresh()?->toApiArray(),
+        ]);
     }
 
     public function getPublicSettings(): JsonResponse

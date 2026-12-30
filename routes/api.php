@@ -225,6 +225,8 @@ Route::prefix('v1')->group(function () {
         Route::put('settings/ably', [SettingController::class, 'updateAblySettings']);
         Route::get('settings/app-update', [SettingController::class, 'getAppUpdateSettings']);
         Route::put('settings/app-update', [SettingController::class, 'updateAppUpdateSettings']);
+        Route::get('settings/superadmin-account', [SettingController::class, 'getSuperAdminAccount']);
+        Route::put('settings/superadmin-account', [SettingController::class, 'updateSuperAdminAccount']);
 
         Route::get('admin/realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminConfig']);
         Route::post('admin/realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminToken']);

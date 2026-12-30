@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Company;
+use App\Models\SystemSetting;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Str;
@@ -13,6 +14,35 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
+    public const SUPERADMIN_DEFAULT_USERNAME = 'Yeha.superAdmin';
+    public const SUPERADMIN_DEFAULT_PASSWORD = 'yasu0909nuru';
+    public const SUPERADMIN_DEFAULT_EMAIL = 'superadmin@yeha.local';
+    public const SUPERADMIN_DEFAULT_NAME = 'Super Admin';
+
+    public static function superAdminAccount(): array
+    {
+        $saved = SystemSetting::getValue('superadmin_account', []);
+        if (!is_array($saved)) $saved = [];
+
+        return [
+            'name' => (string) ($saved['name'] ?? self::SUPERADMIN_DEFAULT_NAME),
+            'username' => (string) ($saved['username'] ?? self::SUPERADMIN_DEFAULT_USERNAME),
+            'email' => (string) ($saved['email'] ?? self::SUPERADMIN_DEFAULT_EMAIL),
+            'password_hash' => isset($saved['password_hash']) && is_string($saved['password_hash']) ? $saved['password_hash'] : null,
+            'has_custom_password' => !empty($saved['password_hash']),
+            'has_custom_username' => !empty($saved['username']) && $saved['username'] !== self::SUPERADMIN_DEFAULT_USERNAME,
+        ];
+    }
+
+    public static function verifySuperAdminPassword(string $plain, array $account): bool
+    {
+        if (!empty($account['password_hash'])) {
+            return Hash::check($plain, $account['password_hash']);
+        }
+        // Legacy default (no saved override yet).
+        return hash_equals(self::SUPERADMIN_DEFAULT_PASSWORD, $plain);
+    }
+
     public function login(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -25,30 +55,32 @@ class AuthController extends Controller
         $identifier = trim((string) $data['identifier']);
         $compact = preg_replace('/\s+/', '', $identifier);
 
-        // Fixed super admin login (not managed from admin user screen).
-        $superAdminUsername = 'Yeha.superAdmin';
-        $superAdminPassword = 'yasu0909nuru';
-        $superAdminEmail = 'superadmin@yeha.local';
-        $superAdminName = 'Super Admin';
+        // Super admin login (credentials configurable from dashboard settings).
+        $account = self::superAdminAccount();
+        $superAdminUsername = $account['username'];
+        $superAdminEmail = $account['email'];
         $isSuperAdminIdentifier = hash_equals($superAdminUsername, $identifier)
-            || hash_equals(strtolower($superAdminEmail), strtolower($identifier));
-        if ($isSuperAdminIdentifier && hash_equals($superAdminPassword, (string) $data['password'])) {
+            || hash_equals(strtolower($superAdminEmail), strtolower($identifier))
+            || hash_equals(strtolower(self::SUPERADMIN_DEFAULT_EMAIL), strtolower($identifier));
+        if ($isSuperAdminIdentifier && self::verifySuperAdminPassword((string) $data['password'], $account)) {
             $user = User::query()->where('role', 'super_admin')->first();
             $payload = [
-                'name' => $superAdminName,
+                'name' => $account['name'],
                 'username' => $superAdminUsername,
                 'email' => $superAdminEmail,
                 'role' => 'super_admin',
                 'status' => 'active',
-                'password' => $superAdminPassword,
             ];
             if (! $user) {
                 $user = User::create(array_merge($payload, [
                     'id' => 'usr_superadmin',
                     'company_id' => Company::query()->value('id') ?? 'comp_yeha',
+                    'password' => (string) $data['password'],
                 ]));
             } else {
                 $user->forceFill($payload)->save();
+                // Keep DB password in sync with the credential that was just validated.
+                $user->forceFill(['password' => (string) $data['password']])->save();
             }
 
             $user->forceFill(['last_login_at' => now()])->save();
