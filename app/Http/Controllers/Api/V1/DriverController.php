@@ -356,9 +356,14 @@ class DriverController extends Controller
             'name' => ['nullable', 'string', 'max:200'],
             'phone' => ['required', 'string', new EthiopianPhone],
             'email' => ['nullable', 'string', 'email', 'max:150'],
+            'password' => ['nullable', 'string', 'min:6'],
+            'city' => ['nullable', 'string', 'max:100'],
             'avatarUrl' => ['nullable', 'string'],
             'profileImage' => ['nullable', 'file', 'image', 'max:5120'],
+            'vehicleBrand' => ['nullable', 'string', 'max:100'],
             'vehicleModel' => ['required', 'string', 'max:150'],
+            'vehicleYear' => ['nullable', 'string', 'max:10'],
+            'vehicleModelYear' => ['nullable', 'string', 'max:10'],
             'vehicleColor' => ['nullable', 'string', 'max:50'],
             'plateNumber' => ['required', 'string', 'max:50'],
             'drivingLicenseNumber' => ['nullable', 'string', 'max:100'],
@@ -389,31 +394,58 @@ class DriverController extends Controller
             $lastName = $parts[1] ?? '';
         }
 
-        $disk = 'public';
-        $upload = function (string $key) use ($request, $disk): ?string {
-            if (!$request->hasFile($key)) return null;
-            $path = $request->file($key)->store('drivers', $disk);
-            return '/storage/' . ltrim($path, '/');
-        };
+        $vehicleModel = trim((string) ($data['vehicleModel'] ?? ''));
+        $brand = trim((string) ($data['vehicleBrand'] ?? ''));
+        $year = trim((string) ($data['vehicleYear'] ?? $data['vehicleModelYear'] ?? ''));
+        if ($brand !== '' && stripos($vehicleModel, $brand) !== 0) {
+            $vehicleModel = trim($brand . ' ' . $vehicleModel . ' ' . $year);
+        } elseif ($year !== '' && !str_contains($vehicleModel, $year)) {
+            $vehicleModel = trim($vehicleModel . ' ' . $year);
+        }
+        $city = trim((string) ($data['city'] ?? 'Mekelle')) ?: 'Mekelle';
 
-        $profileImage = $upload('profileImage');
+        $driverId = 'drv_' . Str::lower(Str::random(10));
+        $registrationId = 'reg_' . Str::lower(Str::random(12));
+        $storage = app(DriverDocumentStorageService::class);
+        $tokenHash = hash('sha256', Str::random(40));
+        $fileMap = [
+            'profileImage' => 'avatar_url',
+            'carImage' => 'car_image',
+            'driverLicenseImage' => 'driver_license_image',
+            'driverLicenseBackImage' => 'driver_license_back_image',
+            'libreImage' => 'libre_image',
+            'nationalIdFrontImage' => 'national_id_front_image',
+            'nationalIdBackImage' => 'national_id_back_image',
+        ];
+        $storedPaths = [];
+        foreach ($fileMap as $category => $column) {
+            if (!$request->hasFile($category)) continue;
+            $result = $storage->storeTemp($request->file($category), $category, $registrationId, $tokenHash, $driverId);
+            $upload = $result['upload'];
+            $upload->used_by_driver_id = $driverId;
+            $upload->used_at = now();
+            $upload->save();
+            $storedPaths[$column] = $upload->path; // temp until approval promotes
+        }
 
         $driver = Driver::create([
-            'id' => 'drv_' . Str::lower(Str::random(10)),
+            'id' => $driverId,
+            'registration_id' => $registrationId,
             'company_id' => $this->tenantId($request) ?? $request->user()->company_id,
             'first_name' => $firstName ?: null,
             'last_name' => $lastName ?: null,
             'name' => $fullName ?: ($data['phone']),
             'phone' => $data['phone'],
             'email' => $data['email'] ?? null,
-            'avatar_url' => $profileImage ?: ($data['avatarUrl'] ?? null),
-            'car_image' => $upload('carImage'),
-            'driver_license_image' => $upload('driverLicenseImage'),
-            'driver_license_back_image' => $upload('driverLicenseBackImage'),
-            'libre_image' => $upload('libreImage'),
-            'national_id_front_image' => $upload('nationalIdFrontImage'),
-            'national_id_back_image' => $upload('nationalIdBackImage'),
-            'vehicle_model' => $data['vehicleModel'],
+            'password' => !empty($data['password']) ? \Illuminate\Support\Facades\Hash::make($data['password']) : null,
+            'avatar_url' => $storedPaths['avatar_url'] ?? ($data['avatarUrl'] ?? null),
+            'car_image' => $storedPaths['car_image'] ?? null,
+            'driver_license_image' => $storedPaths['driver_license_image'] ?? null,
+            'driver_license_back_image' => $storedPaths['driver_license_back_image'] ?? null,
+            'libre_image' => $storedPaths['libre_image'] ?? null,
+            'national_id_front_image' => $storedPaths['national_id_front_image'] ?? null,
+            'national_id_back_image' => $storedPaths['national_id_back_image'] ?? null,
+            'vehicle_model' => $vehicleModel ?: $data['vehicleModel'],
             'vehicle_color' => $data['vehicleColor'] ?? 'Black',
             'plate_number' => $data['plateNumber'],
             'driving_license_number' => $data['drivingLicenseNumber'] ?? null,
@@ -421,7 +453,7 @@ class DriverController extends Controller
             'service_types' => $data['serviceTypes'] ?? ['ride'],
             'availability' => $data['availability'] ?? 'offline',
             'verification_status' => $data['verificationStatus'] ?? 'pending',
-            'location' => $data['location'] ?? ['lat' => 13.4967, 'lng' => 39.4753, 'address' => 'Mekelle'],
+            'location' => $data['location'] ?? ['lat' => 13.4967, 'lng' => 39.4753, 'address' => $city],
             'last_location_at' => now(),
             'rating' => 5.0,
             'total_rides' => 0,
