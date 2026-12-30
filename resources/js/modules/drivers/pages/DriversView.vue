@@ -106,7 +106,7 @@ function normalizePlate(raw) {
   if (cleaned.startsWith('TG-')) return cleaned.replace(/-{2,}/g, '-');
   const rest = cleaned.startsWith('TG') ? cleaned.slice(2) : cleaned;
   const body = rest.replace(/^-+/, '').replace(/-{2,}/g, '-');
-  return body ? TG- : 'TG-';
+  return body ? `TG-${body}` : 'TG-';
 }
 function isPlateValid(value) { return /^TG-[A-Z0-9-]{3,15}$/.test(String(value || '').trim().toUpperCase()); }
 function onPlateInput(e) {
