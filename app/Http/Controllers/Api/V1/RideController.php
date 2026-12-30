@@ -432,17 +432,7 @@ class RideController extends Controller
 
     private function fareConfig(?string $category, string $companyId): array
     {
-        if ($category !== null && $category !== '') {
-            $setting = FareSetting::where('category', $category)->where('is_active', true)->first();
-            if ($setting) {
-                return $setting->toFareConfig();
-            }
-        }
-
-        $setting = FareSetting::where('is_active', true)
-            ->orderByRaw("CASE WHEN category = 'ride_standard' THEN 0 ELSE 1 END")
-            ->orderBy('label')
-            ->first();
+        $setting = FareSetting::resolveForTime(now('Africa/Addis_Ababa'), $category);
         if ($setting) {
             return $setting->toFareConfig();
         }

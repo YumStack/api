@@ -78,7 +78,7 @@ class FareCalculator
      * fare matches the actual elapsed trip time. Integer minutes are accepted
      * for backward compatibility.
      *
-     * @return array<string, float|int|string>
+     * @return array<string, float|int|string|null>
      */
     public static function breakdown(float $distanceKm, int|float $durationMin, array $config): array
     {
@@ -104,7 +104,10 @@ class FareCalculator
         return [
             'currency' => (string) ($config['currency'] ?? 'ETB'),
             'category' => (string) ($config['category'] ?? 'ride_standard'),
+            'scheduleKey' => $config['scheduleKey'] ?? $config['schedule_key'] ?? null,
             'label' => (string) ($config['label'] ?? 'Standard ride'),
+            'startTime' => $config['startTime'] ?? $config['start_time'] ?? null,
+            'endTime' => $config['endTime'] ?? $config['end_time'] ?? null,
             'distanceKm' => $distanceKm,
             'durationMin' => $durationMinRounded,
             'durationMinutes' => round($durationMin, 4),

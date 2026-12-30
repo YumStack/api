@@ -190,7 +190,10 @@ Route::prefix('v1')->group(function () {
         Route::post('places/import', [PlaceController::class, 'import']);
         Route::patch('places/{place}', [PlaceController::class, 'update']);
         Route::delete('places/{place}', [PlaceController::class, 'destroy']);
+        Route::get('fares', [FareController::class, 'adminIndex']);
+        Route::post('fares', [FareController::class, 'store']);
         Route::patch('fares/{category}', [FareController::class, 'update']);
+        Route::delete('fares/{category}', [FareController::class, 'destroy']);
 
         Route::get('sos-alerts', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'index']);
         Route::patch('sos-alerts/{id}', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'update']);
@@ -242,5 +245,6 @@ Route::prefix('v1')->group(function () {
         });
     });
 });
+
 
 
