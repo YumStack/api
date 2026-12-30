@@ -20,7 +20,7 @@ use Throwable;
  *
  * Temporary uploads live in storage/app/private/driver-registration/temp/{registrationId}
  * and are owned by a verified registration session. On admin approval they are
- * promoted into storage/app/private/assets/profile/drivers/{driverId} using
+ * promoted into storage/app/private/assets/driver/image/{driverId}/images using
  * canonical filenames, with thumbnails for images and full DB metadata.
  *
  * Identity and licence documents are never written to the public disk and are
@@ -32,9 +32,9 @@ class DriverDocumentStorageService
 
     public const MAX_ORIGINAL_BYTES = 5 * 1024 * 1024; // 5 MB
 
-    public const TEMP_ROOT = 'driver-registration/temp';
+    public const TEMP_ROOT = 'assets/driver/temp';
 
-    public const PERMANENT_ROOT = 'assets/profile/drivers';
+    public const PERMANENT_ROOT = 'assets/driver/image';
 
     /** category => [column, canonicalBase, canonicalExt, isPrivate, thumbnail] */
     public const CATEGORIES = [
