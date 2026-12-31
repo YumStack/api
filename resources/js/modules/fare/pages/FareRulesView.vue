@@ -9,6 +9,8 @@ const toastStore = useToastStore();
 const loading = ref(false);
 const savingId = ref('');
 const schedules = ref([]);
+const carTypeRules = computed(() => schedules.value.filter((s) => !s.startTime || !s.endTime));
+const timeRules = computed(() => schedules.value.filter((s) => s.startTime && s.endTime));
 const currentCategory = ref('');
 const timezone = ref('Africa/Addis_Ababa');
 
@@ -236,50 +238,54 @@ onMounted(async () => { await load(); await refreshNow(); });
         <button type="button" class="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-semibold dark:border-neutral-700" @click="resetForm">New schedule</button>
       </div>
 
-      <div class="overflow-x-auto">
-        <table class="min-w-full text-left text-xs">
-          <thead class="text-neutral-500 dark:text-neutral-400">
-            <tr class="border-b border-neutral-200 dark:border-neutral-800">
-              <th class="py-2 pr-3">Schedule</th>
-              <th class="py-2 pr-3">Ethiopian time</th>
-              <th class="py-2 pr-3">Gregorian</th>
-              <th class="py-2 pr-3">Base</th>
-              <th class="py-2 pr-3">Per km</th>
-              <th class="py-2 pr-3">Per min</th>
-              <th class="py-2 pr-3">Commission</th>
-              <th class="py-2 pr-3">Status</th>
-              <th class="py-2">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="s in schedules" :key="s.category" class="border-b border-neutral-100 align-top dark:border-neutral-800/70">
-              <td class="py-2 pr-3 font-semibold text-neutral-900 dark:text-neutral-100">
-                {{ s.label }}
-                <div class="font-normal text-[11px] text-neutral-500">{{ s.category }}</div>
-              </td>
-              <td class="py-2 pr-3 text-neutral-700 dark:text-neutral-300">{{ ethiopianTimeLabel(s.startTime, s.endTime) }}</td>
-              <td class="py-2 pr-3 tabular-nums text-neutral-700 dark:text-neutral-300">{{ toGregorianLabel(s.startTime, s.endTime) }}</td>
-              <td class="py-2 pr-3 tabular-nums">{{ s.baseFare }} {{ s.currency }}</td>
-              <td class="py-2 pr-3 tabular-nums">{{ s.perKm }}</td>
-              <td class="py-2 pr-3 tabular-nums">{{ s.perMinute }}</td>
-              <td class="py-2 pr-3 tabular-nums">{{ s.commissionPercent }}%</td>
-              <td class="py-2 pr-3">
-                <span :class="s.isActive ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'" class="rounded-full px-2 py-0.5 text-[11px] font-semibold">{{ s.isActive ? 'Active' : 'Inactive' }}</span>
-                <span v-if="currentCategory === s.category" class="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">Current</span>
-              </td>
-              <td class="py-2">
-                <div class="flex flex-wrap gap-2">
-                  <button type="button" class="rounded border border-neutral-300 px-2 py-1 dark:border-neutral-700" @click="editSchedule(s)">Edit</button>
-                  <button type="button" class="rounded border border-neutral-300 px-2 py-1 dark:border-neutral-700" @click="toggleActive(s)">{{ s.isActive ? 'Deactivate' : 'Activate' }}</button>
-                  <button type="button" class="rounded border border-red-200 px-2 py-1 text-red-700 dark:border-red-900 dark:text-red-300" @click="removeSchedule(s)">Delete</button>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="!loading && schedules.length === 0">
-              <td colspan="9" class="py-6 text-center text-neutral-500">No fare rules found.</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="space-y-6">
+        <div class="overflow-x-auto">
+          <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-neutral-500">1. Car Type Payment</h3>
+          <table class="min-w-full text-left text-xs">
+            <thead class="text-neutral-500 dark:text-neutral-400">
+              <tr class="border-b border-neutral-200 dark:border-neutral-800">
+                <th class="py-2 pr-3">Car type</th><th class="py-2 pr-3">Base</th><th class="py-2 pr-3">Per km</th><th class="py-2 pr-3">Per min</th><th class="py-2 pr-3">Commission</th><th class="py-2 pr-3">Status</th><th class="py-2">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="s in carTypeRules" :key="s.category" class="border-b border-neutral-100 align-top dark:border-neutral-800/70">
+                <td class="py-2 pr-3 font-semibold text-neutral-900 dark:text-neutral-100">{{ s.label }}<div class="font-normal text-[11px] text-neutral-500">{{ s.category }}</div></td>
+                <td class="py-2 pr-3 tabular-nums">{{ s.baseFare }} {{ s.currency }}</td>
+                <td class="py-2 pr-3 tabular-nums">{{ s.perKm }}</td>
+                <td class="py-2 pr-3 tabular-nums">{{ s.perMinute }}</td>
+                <td class="py-2 pr-3 tabular-nums">{{ s.commissionPercent }}%</td>
+                <td class="py-2 pr-3"><span :class="s.isActive ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'" class="rounded-full px-2 py-0.5 text-[11px] font-semibold">{{ s.isActive ? 'Active' : 'Inactive' }}</span></td>
+                <td class="py-2"><div class="flex flex-wrap gap-2"><button type="button" class="rounded border border-neutral-300 px-2 py-1 dark:border-neutral-700" @click="editSchedule(s)">Edit</button><button type="button" class="rounded border border-neutral-300 px-2 py-1 dark:border-neutral-700" @click="toggleActive(s)">{{ s.isActive ? 'Deactivate' : 'Activate' }}</button><button type="button" class="rounded border border-red-200 px-2 py-1 text-red-700 dark:border-red-900 dark:text-red-300" @click="removeSchedule(s)">Delete</button></div></td>
+              </tr>
+              <tr v-if="!loading && carTypeRules.length === 0"><td colspan="7" class="py-4 text-center text-neutral-500">No car type rules.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="overflow-x-auto">
+          <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-neutral-500">2. Time Based Payment</h3>
+          <table class="min-w-full text-left text-xs">
+            <thead class="text-neutral-500 dark:text-neutral-400">
+              <tr class="border-b border-neutral-200 dark:border-neutral-800">
+                <th class="py-2 pr-3">Time rule</th><th class="py-2 pr-3">Ethiopian time</th><th class="py-2 pr-3">Gregorian</th><th class="py-2 pr-3">Base</th><th class="py-2 pr-3">Per km</th><th class="py-2 pr-3">Per min</th><th class="py-2 pr-3">Commission</th><th class="py-2 pr-3">Status</th><th class="py-2">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="s in timeRules" :key="s.category" class="border-b border-neutral-100 align-top dark:border-neutral-800/70">
+                <td class="py-2 pr-3 font-semibold text-neutral-900 dark:text-neutral-100">{{ s.label }}<div class="font-normal text-[11px] text-neutral-500">{{ s.category }}</div></td>
+                <td class="py-2 pr-3 text-neutral-700 dark:text-neutral-300">{{ ethiopianTimeLabel(s.startTime, s.endTime) }}</td>
+                <td class="py-2 pr-3 tabular-nums text-neutral-700 dark:text-neutral-300">{{ toGregorianLabel(s.startTime, s.endTime) }}</td>
+                <td class="py-2 pr-3 tabular-nums">{{ s.baseFare }} {{ s.currency }}</td>
+                <td class="py-2 pr-3 tabular-nums">{{ s.perKm }}</td>
+                <td class="py-2 pr-3 tabular-nums">{{ s.perMinute }}</td>
+                <td class="py-2 pr-3 tabular-nums">{{ s.commissionPercent }}%</td>
+                <td class="py-2 pr-3"><span :class="s.isActive ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'" class="rounded-full px-2 py-0.5 text-[11px] font-semibold">{{ s.isActive ? 'Active' : 'Inactive' }}</span><span v-if="currentCategory === s.category" class="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">Current</span></td>
+                <td class="py-2"><div class="flex flex-wrap gap-2"><button type="button" class="rounded border border-neutral-300 px-2 py-1 dark:border-neutral-700" @click="editSchedule(s)">Edit</button><button type="button" class="rounded border border-neutral-300 px-2 py-1 dark:border-neutral-700" @click="toggleActive(s)">{{ s.isActive ? 'Deactivate' : 'Activate' }}</button><button type="button" class="rounded border border-red-200 px-2 py-1 text-red-700 dark:border-red-900 dark:text-red-300" @click="removeSchedule(s)">Delete</button></div></td>
+              </tr>
+              <tr v-if="!loading && timeRules.length === 0"><td colspan="9" class="py-4 text-center text-neutral-500">No time-based rules.</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
 
