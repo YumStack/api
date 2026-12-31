@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { Calculator, ChevronDown, ChevronUp, Clock, Route, Sparkles } from 'lucide-vue-next';
 import { formatCurrency } from '@/utils/formatters';
 
@@ -18,6 +18,46 @@ const minimumApplied = computed(() => {
 });
 
 const isRoadRoute = computed(() => props.route?.source === 'osrm');
+
+// YumTime Ethiopian clock (display only; schedule logic stays HH:mm Gregorian).
+const yumtimeApi = ref(null);
+onMounted(async () => {
+  try { yumtimeApi.value = await import('yumtime'); } catch (e) { yumtimeApi.value = null; }
+});
+
+function to12Hour(hhmm) {
+  if (!hhmm) return '\u2014';
+  const [hRaw, mRaw] = hhmm.split(':').map((n) => parseInt(n, 10));
+  if (Number.isNaN(hRaw) || Number.isNaN(mRaw)) return hhmm;
+  const suffix = hRaw >= 12 ? 'PM' : 'AM';
+  const h = hRaw % 12 === 0 ? 12 : hRaw % 12;
+  return `${h}:${String(mRaw).padStart(2, '0')} ${suffix}`;
+}
+
+function periodLabel(period) {
+  const map = { day: '\u1240\u1295', night: '\u120c\u120a\u1275', evening: '\u121d\u123d\u1275', morning: '\u1320\u12cb\u1275' };
+  return map[period] || period || '';
+}
+
+function formatEthClock(hhmm, yt) {
+  if (!hhmm || !yt || typeof yt.toEthiopianTime !== 'function') return null;
+  const [h, m] = hhmm.split(':').map((n) => parseInt(n, 10));
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  const eth = yt.toEthiopianTime(h, m);
+  const mm = String(eth.minute ?? 0).padStart(2, '0');
+  return `${eth.hour}:${mm} ${periodLabel(eth.period)}`;
+}
+
+const hasWindow = computed(() => Boolean(props.fare?.startTime && props.fare?.endTime));
+const gregorianWindow = computed(() => hasWindow.value
+  ? `${to12Hour(props.fare.startTime)} \u2013 ${to12Hour(props.fare.endTime)} (${props.fare.startTime}\u2013${props.fare.endTime})`
+  : '');
+const ethiopianWindow = computed(() => {
+  if (!hasWindow.value || !yumtimeApi.value) return '';
+  const s = formatEthClock(props.fare.startTime, yumtimeApi.value);
+  const e = formatEthClock(props.fare.endTime, yumtimeApi.value);
+  return s && e ? `${s} \u2013 ${e}` : '';
+});
 </script>
 
 <template>
@@ -50,12 +90,15 @@ const isRoadRoute = computed(() => props.route?.source === 'osrm');
 
     <!-- Active calculation -->
     <div v-else class="p-4">
-      <div class="mb-3 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] dark:border-emerald-900/50 dark:bg-emerald-950/20">
-        <div>
+      <div class="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] dark:border-emerald-900/50 dark:bg-emerald-950/20">
+        <div class="flex items-center justify-between gap-2">
           <span class="font-semibold text-emerald-800 dark:text-emerald-300">Fare rule (auto)</span>
-          <span v-if="fare.startTime && fare.endTime" class="ml-2 text-emerald-700/80 dark:text-emerald-400/80">{{ fare.startTime }}–{{ fare.endTime }}</span>
+          <span class="font-mono font-semibold text-emerald-900 dark:text-emerald-200">{{ fare.label || fare.category || 'Auto (by time)' }}</span>
         </div>
-        <span class="font-mono font-semibold text-emerald-900 dark:text-emerald-200">{{ fare.label || fare.category || 'Auto (by time)' }}</span>
+        <div v-if="hasWindow" class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-emerald-700/90 dark:text-emerald-400/90">
+          <span><span class="font-semibold">Gregorian (Addis Ababa):</span> {{ gregorianWindow }}</span>
+          <span v-if="ethiopianWindow"><span class="font-semibold">Ethiopian:</span> {{ ethiopianWindow }}</span>
+        </div>
       </div>
       <div class="grid grid-cols-3 gap-2">
         <div class="rounded-lg border border-neutral-200/80 bg-white px-2.5 py-2 dark:border-neutral-800 dark:bg-neutral-900">
