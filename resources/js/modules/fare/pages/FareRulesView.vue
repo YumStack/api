@@ -68,9 +68,17 @@ function editSchedule(s) {
   });
 }
 
+function to12Hour(hhmm) {
+  if (!hhmm) return '—';
+  const [hRaw, mRaw] = hhmm.split(':').map((n) => parseInt(n, 10));
+  if (Number.isNaN(hRaw) || Number.isNaN(mRaw)) return hhmm;
+  const suffix = hRaw >= 12 ? 'PM' : 'AM';
+  const h = hRaw % 12 === 0 ? 12 : hRaw % 12;
+  return `${h}:${String(mRaw).padStart(2, '0')} ${suffix}`;
+}
 function toGregorianLabel(start, end) {
   if (!start || !end) return '—';
-  return `${start} – ${end}`;
+  return `${to12Hour(start)} – ${to12Hour(end)} (${start}–${end})`;
 }
 
 // YumTime (verified exports): fromGregorianDate, toEthiopianTime, formatEthiopian.
@@ -256,7 +264,11 @@ onMounted(async () => { await load(); await refreshNow(); });
         <div>
           <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Fare &amp; Commission Rules</h2>
           <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Two fare types: <span class="font-semibold">Car Type Payment</span> (for later integration) and <span class="font-semibold">Time Based Payment</span> (active now, auto-selected by Addis Ababa time).</p>
-          <p class="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">Current server time (Gregorian): {{ nowGregorian || '-' }} | Ethiopian: {{ nowEth || '-' }} | Active time rule: <span class="font-semibold text-emerald-700 dark:text-emerald-400">{{ currentCategory || '-' }}</span></p>
+          <div class="mt-2 flex flex-wrap gap-2 text-[11px]">
+            <span class="rounded-full bg-neutral-100 px-2.5 py-1 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">Gregorian (Addis Ababa): <span class="font-semibold">{{ nowGregorian || '—' }}</span></span>
+            <span class="rounded-full bg-amber-50 px-2.5 py-1 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">Ethiopian time (YumTime): <span class="font-semibold">{{ nowEth || '—' }}</span></span>
+            <span class="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200">Active rule: <span class="font-semibold">{{ currentCategory || '—' }}</span></span>
+          </div>
         </div>
         <div class="flex flex-wrap gap-2">
           <button type="button" class="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-semibold dark:border-neutral-700" @click="newCarTypeRule">+ Car type rule</button>
@@ -406,7 +418,12 @@ onMounted(async () => { await load(); await refreshNow(); });
             <button type="submit" :disabled="!!savingId" class="rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">{{ isEditing ? 'Update rule' : 'Create rule' }}</button>
             <button v-if="isEditing" type="button" class="rounded-lg border border-neutral-300 px-5 py-2.5 text-xs font-bold dark:border-neutral-700" @click="resetForm(form.ruleType)">Cancel</button>
           </div>
-          <p v-if="form.ruleType === 'time_based'" class="text-[11px] text-neutral-500 dark:text-neutral-400">Ethiopian preview: {{ ethiopianTimeLabel(form.startTime, form.endTime) }} | Gregorian: {{ toGregorianLabel(form.startTime, form.endTime) }}</p>
+          <div v-if="form.ruleType === 'time_based'" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-800/40 dark:bg-amber-900/20 dark:text-amber-200">
+            <div class="font-semibold">Time preview (Ethiopia / Addis Ababa)</div>
+            <div class="mt-1"><span class="font-semibold">Ethiopian:</span> {{ ethiopianTimeLabel(form.startTime, form.endTime) }}</div>
+            <div class="mt-1"><span class="font-semibold">Gregorian:</span> {{ toGregorianLabel(form.startTime, form.endTime) }}</div>
+            <div class="mt-1 text-amber-800/80 dark:text-amber-300/80">Rule selection uses Gregorian schedule in Africa/Addis_Ababa; Ethiopian time is shown for clarity.</div>
+          </div>
         </form>
       </div>
 
@@ -426,7 +443,9 @@ onMounted(async () => { await load(); await refreshNow(); });
         <button type="button" :disabled="preview.loading" class="mt-4 rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold dark:border-neutral-700" @click="runPreview">{{ preview.loading ? 'Calculating...' : 'Calculate' }}</button>
         <p v-if="preview.error" class="mt-3 text-xs text-red-600">{{ preview.error }}</p>
         <div v-if="preview.result" class="mt-4 space-y-1 text-sm text-neutral-800 dark:text-neutral-200">
-          <div class="text-xs text-neutral-500">Applied schedule: <span class="font-semibold">{{ preview.result.label }}</span> ({{ preview.result.startTime || '—' }}–{{ preview.result.endTime || '—' }})</div>
+          <div class="text-xs text-neutral-500">Applied schedule: <span class="font-semibold">{{ preview.result.label }}</span>
+            <span v-if="preview.result.startTime && preview.result.endTime"> · Gregorian {{ toGregorianLabel(preview.result.startTime, preview.result.endTime) }} · Ethiopian {{ ethiopianTimeLabel(preview.result.startTime, preview.result.endTime) }}</span>
+          </div>
           <div class="flex justify-between"><span>Base fare</span><span class="tabular-nums">{{ preview.result.baseFare }} {{ preview.result.currency }}</span></div>
           <div class="flex justify-between"><span>Distance ({{ preview.result.distanceKm }} km × {{ preview.result.perKm }})</span><span class="tabular-nums">{{ preview.result.distanceFare }} {{ preview.result.currency }}</span></div>
           <div class="flex justify-between"><span>Time ({{ preview.result.durationMin }} min × {{ preview.result.perMinute }})</span><span class="tabular-nums">{{ preview.result.timeFare }} {{ preview.result.currency }}</span></div>
