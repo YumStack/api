@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { fareService } from '@/modules/fare/services/fareService';
 import { useToastStore } from '@/stores/toast';
@@ -16,6 +16,7 @@ const timezone = ref('Africa/Addis_Ababa');
 
 const form = reactive({
   category: '',
+  ruleType: 'time_based', // 'car_type' | 'time_based'
   scheduleKey: '',
   label: '',
   startTime: '06:00',
@@ -34,15 +35,20 @@ const preview = reactive({ distanceKm: 5, durationMin: 15, result: null, loading
 
 const isEditing = computed(() => !!form.category);
 
-function emptyForm() {
-  return { category:'', scheduleKey:'', label:'', startTime:'06:00', endTime:'14:00', baseFare:130, perKm:40, perMinute:3, minimumFare:130, commissionPercent:15, currency:'ETB', isActive:true, sortOrder:0 };
+function emptyForm(ruleType = 'time_based') {
+  const isTime = ruleType === 'time_based';
+  return { category:'', ruleType, scheduleKey:'', label:'', startTime: isTime ? '06:00' : '', endTime: isTime ? '14:00' : '', baseFare:130, perKm:40, perMinute:3, minimumFare:130, commissionPercent:15, currency:'ETB', isActive: !isTime ? false : true, sortOrder:0 };
 }
 
-function resetForm() { Object.assign(form, emptyForm()); }
+function resetForm(ruleType = 'time_based') { Object.assign(form, emptyForm(ruleType)); }
+function newCarTypeRule() { resetForm('car_type'); }
+function newTimeRule() { resetForm('time_based'); }
 
 function editSchedule(s) {
+  const ruleType = (s.startTime && s.endTime) ? 'time_based' : 'car_type';
   Object.assign(form, {
     category: s.category || '',
+    ruleType,
     scheduleKey: s.scheduleKey || '',
     label: s.label || '',
     startTime: s.startTime || '',
@@ -146,7 +152,11 @@ function validatePayload() {
   if (!form.label.trim()) return 'Label is required.';
   if (Number(form.baseFare) < 0 || Number(form.perKm) < 0 || Number(form.perMinute) < 0) return 'Fare values must be 0 or greater.';
   if (Number(form.commissionPercent) < 0 || Number(form.commissionPercent) > 100) return 'Commission must be between 0 and 100.';
-  if ((form.startTime && !form.endTime) || (!form.startTime && form.endTime)) return 'Start and end time must both be set.';
+  if (form.ruleType === 'time_based') {
+    if (!form.startTime || !form.endTime) return 'Start and end time are required for time-based rules.';
+  } else {
+    // car type: no time window
+  }
   return '';
 }
 
@@ -154,11 +164,12 @@ async function save() {
   const err = validatePayload();
   if (err) { toastStore.push({ title: 'Fare schedules', description: err, variant: 'error' }); return; }
   savingId.value = form.category || 'new';
+  const isTime = form.ruleType === 'time_based';
   const payload = {
     scheduleKey: form.scheduleKey || undefined,
     label: form.label,
-    startTime: form.startTime || null,
-    endTime: form.endTime || null,
+    startTime: isTime ? (form.startTime || null) : null,
+    endTime: isTime ? (form.endTime || null) : null,
     baseFare: Number(form.baseFare),
     perKm: Number(form.perKm),
     perMinute: Number(form.perMinute),
@@ -223,24 +234,35 @@ const previewTotal = computed(() => {
   return r;
 });
 
+watch(() => form.ruleType, (t) => {
+  if (form.category) return; // don't mutate while editing existing rule
+  if (t === 'car_type') { form.startTime = ''; form.endTime = ''; form.isActive = false; }
+  else { if (!form.startTime) form.startTime = '06:00'; if (!form.endTime) form.endTime = '14:00'; form.isActive = true; }
+});
+
 onMounted(async () => { await load(); await refreshNow(); });
 </script>
 
 <template>
   <div class="space-y-6">
     <div class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
-      <div class="mb-5 flex flex-wrap items-start justify-between gap-3">
+            <div class="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Fare &amp; Commission Rules</h2>
-          <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Configure Yeha fare categories manually. Each category has independent base fare, per-km, per-minute, and commission. (Default: Yeha-Normal)</p>
-          <p class="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">Current server time (Gregorian): {{ nowGregorian || '—' }} · Ethiopian: {{ nowEth || '—' }} · Active: <span class="font-semibold text-emerald-700 dark:text-emerald-400">{{ currentCategory || '—' }}</span></p>
+          <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Two fare types: <span class="font-semibold">Car Type Payment</span> (for later integration) and <span class="font-semibold">Time Based Payment</span> (active now, auto-selected by Addis Ababa time).</p>
+          <p class="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">Current server time (Gregorian): {{ nowGregorian || '-' }} | Ethiopian: {{ nowEth || '-' }} | Active time rule: <span class="font-semibold text-emerald-700 dark:text-emerald-400">{{ currentCategory || '-' }}</span></p>
         </div>
-        <button type="button" class="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-semibold dark:border-neutral-700" @click="resetForm">New schedule</button>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-semibold dark:border-neutral-700" @click="newCarTypeRule">+ Car type rule</button>
+          <button type="button" class="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white" @click="newTimeRule">+ Time-based rule</button>
+        </div>
       </div>
-
-      <div class="space-y-6">
+<div class="space-y-6">
         <div class="overflow-x-auto">
-          <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-neutral-500">1. Car Type Payment</h3>
+          <div class="mb-2 flex items-center justify-between gap-2">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-neutral-500">1. Car Type Payment</h3>
+            <button type="button" class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400" @click="newCarTypeRule">+ Add car type</button>
+          </div>
           <table class="min-w-full text-left text-xs">
             <thead class="text-neutral-500 dark:text-neutral-400">
               <tr class="border-b border-neutral-200 dark:border-neutral-800">
@@ -263,7 +285,10 @@ onMounted(async () => { await load(); await refreshNow(); });
         </div>
 
         <div class="overflow-x-auto">
-          <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-neutral-500">2. Time Based Payment</h3>
+          <div class="mb-2 flex items-center justify-between gap-2">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-neutral-500">2. Time Based Payment</h3>
+            <button type="button" class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400" @click="newTimeRule">+ Add time rule</button>
+          </div>
           <table class="min-w-full text-left text-xs">
             <thead class="text-neutral-500 dark:text-neutral-400">
               <tr class="border-b border-neutral-200 dark:border-neutral-800">
@@ -291,29 +316,54 @@ onMounted(async () => { await load(); await refreshNow(); });
 
     <div class="grid gap-6 lg:grid-cols-2">
       <div class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
-        <h3 class="font-display text-sm font-bold text-neutral-950 dark:text-white">{{ isEditing ? 'Edit schedule' : 'Create schedule' }}</h3>
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <h3 class="font-display text-sm font-bold text-neutral-950 dark:text-white">{{ isEditing ? 'Edit rule' : 'Create rule' }}</h3>
+            <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+              {{ form.ruleType === 'time_based' ? 'Time based payment: auto-selected by Addis Ababa time.' : 'Car type payment: for later integration (not auto-selected now).' }}
+            </p>
+          </div>
+          <span class="rounded-full px-2.5 py-1 text-[11px] font-semibold" :class="form.ruleType === 'time_based' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200'">
+            {{ form.ruleType === 'time_based' ? 'Time Based' : 'Car Type' }}
+          </span>
+        </div>
         <form class="mt-4 space-y-4" @submit.prevent="save">
           <div class="grid gap-4 sm:grid-cols-2">
             <div class="sm:col-span-2">
+              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Rule type</label>
+              <select v-model="form.ruleType" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" :disabled="isEditing">
+                <option value="time_based">Time Based Payment</option>
+                <option value="car_type">Car Type Payment</option>
+              </select>
+              <p v-if="isEditing" class="mt-1 text-[11px] text-neutral-500">Type is fixed while editing. Create a new rule to change type.</p>
+            </div>
+            <div class="sm:col-span-2">
               <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Label</label>
-              <input v-model="form.label" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" placeholder="Normal / Afternoon / Evening" />
+              <input v-model="form.label" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" :placeholder="form.ruleType === 'time_based' ? 'Normal Time / Afternoon Time' : 'Yeha-Normal (Car Type)'" />
             </div>
             <div>
               <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Schedule key (optional)</label>
-              <input v-model="form.scheduleKey" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" placeholder="normal" />
+              <input v-model="form.scheduleKey" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" placeholder="normal / afternoon" />
             </div>
             <div>
               <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Sort order</label>
               <input v-model.number="form.sortOrder" type="number" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
             </div>
-            <div>
-              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Start time (Gregorian, 24h)</label>
-              <input v-model="form.startTime" type="time" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+
+            <template v-if="form.ruleType === 'time_based'">
+              <div>
+                <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Start time (Gregorian, 24h)</label>
+                <input v-model="form.startTime" type="time" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">End time (Gregorian, 24h)</label>
+                <input v-model="form.endTime" type="time" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+              </div>
+            </template>
+            <div v-else class="sm:col-span-2 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2 text-[11px] text-neutral-600 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-400">
+              Car type rules have no time window. They will be used when car-type pricing is integrated later.
             </div>
-            <div>
-              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">End time (Gregorian, 24h)</label>
-              <input v-model="form.endTime" type="time" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-            </div>
+
             <div>
               <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Base fare ({{ form.currency }})</label>
               <input v-model.number="form.baseFare" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
@@ -340,10 +390,10 @@ onMounted(async () => { await load(); await refreshNow(); });
             </div>
           </div>
           <div class="flex gap-2">
-            <button type="submit" :disabled="!!savingId" class="rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">{{ isEditing ? 'Update schedule' : 'Create schedule' }}</button>
-            <button v-if="isEditing" type="button" class="rounded-lg border border-neutral-300 px-5 py-2.5 text-xs font-bold dark:border-neutral-700" @click="resetForm">Cancel</button>
+            <button type="submit" :disabled="!!savingId" class="rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">{{ isEditing ? 'Update rule' : 'Create rule' }}</button>
+            <button v-if="isEditing" type="button" class="rounded-lg border border-neutral-300 px-5 py-2.5 text-xs font-bold dark:border-neutral-700" @click="resetForm(form.ruleType)">Cancel</button>
           </div>
-          <p class="text-[11px] text-neutral-500 dark:text-neutral-400">Ethiopian preview: {{ ethiopianTimeLabel(form.startTime, form.endTime) }} · Gregorian: {{ toGregorianLabel(form.startTime, form.endTime) }}</p>
+          <p v-if="form.ruleType === 'time_based'" class="text-[11px] text-neutral-500 dark:text-neutral-400">Ethiopian preview: {{ ethiopianTimeLabel(form.startTime, form.endTime) }} | Gregorian: {{ toGregorianLabel(form.startTime, form.endTime) }}</p>
         </form>
       </div>
 

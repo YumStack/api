@@ -168,10 +168,7 @@ async function loadFareCategories() {
   try {
     const cats = await callCenterService.getFareCategories();
     fareCategories.value = Array.isArray(cats) ? cats : (cats?.data || []);
-    if (!form.category && fareCategories.value.length > 0) {
-      const preferred = fareCategories.value.find((c) => c.category === 'yeha_normal') || fareCategories.value[0];
-      form.category = preferred.category || preferred.name || '';
-    }
+    // Fare is auto-selected by server time-based rules; no category selection here.
   } catch (err) {
     console.warn('Failed to load fare categories:', err);
     fareCategories.value = [];
@@ -290,7 +287,7 @@ function resetForm(clearReceipt = false) {
   form.pickup = null;
   form.destination = null;
   form.serviceType = 'ride';
-  form.category = fareCategories.value.find((c) => c.category === 'yeha_normal')?.category || fareCategories.value[0]?.category || '';
+  form.category = '';
   form.paymentMethod = 'cash';
   form.driverId = '';
   form.notes = '';
@@ -734,9 +731,34 @@ const offlineDriversCount = computed(() =>
   Math.max(0, drivers.value.length - onlineDriversCount.value - onTripDriversCount.value)
 );
 
-function buildFareBreakdown(route, cat) {
+function addisHhMm() {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Addis_Ababa', hour: '2-digit', minute: '2-digit', hour12: false,
+    }).formatToParts(new Date());
+    const h = parts.find((p) => p.type === 'hour')?.value || '00';
+    const m = parts.find((p) => p.type === 'minute')?.value || '00';
+    return `${String(Number(h) % 24).padStart(2, '0')}:${m}`;
+  } catch (e) {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+}
+
+function matchesTimeWindow(hhmm, start, end) {
+  if (!start || !end) return false;
+  if (start === end) return true;
+  if (start < end) return hhmm >= start && hhmm < end;
+  return hhmm >= start || hhmm < end;
+}
+
+function fallbackAutoBreakdown(route) {
   const dist = Math.max(0, Number(route?.distanceKm || 0));
   const dur = Math.max(1, Math.round(Number(route?.durationMin || 0)));
+  const hhmm = addisHhMm();
+  const cat = fareCategories.value.find(
+    (c) => c.isActive !== false && c.startTime && c.endTime && matchesTimeWindow(hhmm, c.startTime, c.endTime)
+  ) || fareCategories.value.find((c) => c.isActive !== false && c.startTime && c.endTime);
   const base = Number(cat?.baseFare || 0);
   const perKm = Number(cat?.perKm || 0);
   const perMin = Number(cat?.perMinute || 0);
@@ -746,12 +768,14 @@ function buildFareBreakdown(route, cat) {
   const minimumFare = Number(cat?.minimumFare || 0);
   const fareAmount = Math.max(subtotal, minimumFare);
   const commissionPercent = Number(cat?.commissionPercent || 0);
-  const commissionAmount = Number(((100 - commissionPercent) / 100 * fareAmount).toFixed(2));
-  const driverEarnings = Number(((commissionPercent / 100) * fareAmount).toFixed(2));
+  const commissionAmount = Number((fareAmount * commissionPercent / 100).toFixed(2));
+  const driverEarnings = Number((fareAmount - commissionAmount).toFixed(2));
   return {
     currency: cat?.currency || 'ETB',
-    category: cat?.category || 'yeha_normal',
-    label: cat?.label || 'Yeha-Normal',
+    category: cat?.category || undefined,
+    label: cat?.label || 'Auto (by time)',
+    startTime: cat?.startTime || null,
+    endTime: cat?.endTime || null,
     distanceKm: Number(dist.toFixed(2)),
     durationMin: dur,
     baseFare: base,
@@ -783,19 +807,16 @@ async function recalculateRouteAndFare() {
   const seq = ++calcSeq;
   calculating.value = true;
 
+  let route = null;
   try {
-    const route = await callCenterService.estimateRoute(pickup, destination);
+    route = await callCenterService.estimateRoute(pickup, destination);
     if (seq !== calcSeq) return;
     routeEstimate.value = route;
-
-    const cats = fareCategories.value;
-    const cat = cats.find((c) => c.category === form.category) || cats[0];
-    fareBreakdown.value = cat ? buildFareBreakdown(route, cat) : null;
   } catch (err) {
     if (seq !== calcSeq) return;
     const distanceKm = Math.max(0.1, calculateDistanceKm(pickup, destination));
     const durationMin = Math.max(1, Math.round(distanceKm * 2));
-    const route = {
+    route = {
       distanceKm: Number(distanceKm.toFixed(2)),
       durationMin,
       source: 'client_fallback',
@@ -803,23 +824,20 @@ async function recalculateRouteAndFare() {
       warning: 'Using straight-line road factor estimate.',
     };
     routeEstimate.value = route;
-    const cat = fareCategories.value.find((c) => c.category === form.category) || fareCategories.value[0];
-    fareBreakdown.value = cat ? buildFareBreakdown(route, cat) : {
-      currency: 'ETB',
-      category: undefined,
-      label: 'Auto (by time)',
-      distanceKm: route.distanceKm,
-      durationMin,
-      baseFare: 0, perKm: 0, perMinute: 0, distanceFare: 0, timeFare: 0,
-      subtotal: 0, minimumFare: 0, fareAmount: 0, commissionPercent: 0, commissionAmount: 0, driverEarnings: 0,
-      source: 'client_fallback', approximate: true,
-    };
+  }
+
+  try {
+    // Server picks active time-based rule from Fare & Commission Rules (Addis Ababa time).
+    fareBreakdown.value = await callCenterService.estimateFare(route.distanceKm, route.durationMin);
+  } catch (err) {
+    if (seq !== calcSeq) return;
+    fareBreakdown.value = fallbackAutoBreakdown(route);
   } finally {
     if (seq === calcSeq) calculating.value = false;
   }
 }
 
-watch([() => form.pickup, () => form.destination, () => form.category, () => fareCategories.value.length], () => {
+watch([() => form.pickup, () => form.destination, () => fareCategories.value.length], () => {
   recalculateRouteAndFare();
 });
 
@@ -827,13 +845,8 @@ watch(() => dispatchRadius.value, () => {
   if (dispatchDialogOpen.value) loadNearbyDrivers();
 });
 
-watch(() => form.serviceType, (type) => {
-  const map = { ride: 'ride_standard', delivery: 'delivery', carwash: 'carwash' };
-  const preferred = map[type];
-  const match = fareCategories.value.find((c) => c.category === preferred)
-    || (type === 'ride' ? fareCategories.value.find((c) => String(c.category || '').startsWith('ride')) : null)
-    || fareCategories.value[0];
-  if (match) form.category = match.category;
+watch(() => form.serviceType, () => {
+  // Fare is always auto-selected by server time-based rules.
 });
 
 const mapDrivers = computed(() =>
