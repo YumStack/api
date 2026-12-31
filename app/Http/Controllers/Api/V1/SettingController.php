@@ -255,39 +255,58 @@ class SettingController extends Controller
         return $this->getMapsSettings($request);
     }
 
-    public function getAblySettings(Request $request): JsonResponse
+    public function getRealtimeSettings(Request $request): JsonResponse
     {
-        $s = SystemSetting::getValue('ably', []);
+        $s = SystemSetting::getValue('centrifugo', []);
         if (!is_array($s)) $s = [];
         return response()->json([
-            'publicKey' => (string) ($s['publicKey'] ?? ''),
-            'serverKey' => !empty($s['serverKey']) ? '********' : '',
-            'hasServerKey' => !empty($s['serverKey']),
-            'channelPrefix' => (string) ($s['channelPrefix'] ?? 'yeha'),
+            'provider' => 'centrifugo',
+            'wsUrl' => (string) ($s['wsUrl'] ?? config('services.centrifugo.ws_url', '')),
+            'apiUrl' => (string) ($s['apiUrl'] ?? config('services.centrifugo.api_url', '')),
+            'apiKey' => !empty($s['apiKey']) ? '********' : '',
+            'hasApiKey' => !empty($s['apiKey']) || (string) config('services.centrifugo.api_key', '') !== '',
+            'tokenHmacSecretKey' => !empty($s['tokenHmacSecretKey']) ? '********' : '',
+            'hasTokenSecret' => !empty($s['tokenHmacSecretKey']) || (string) config('services.centrifugo.token_hmac_secret_key', '') !== '',
+            'channelPrefix' => (string) ($s['channelPrefix'] ?? config('services.centrifugo.channel_prefix', 'yeha')),
+            // Backward-compat keys used by older admin UI:
+            'publicKey' => '',
+            'serverKey' => !empty($s['apiKey']) ? '********' : '',
+            'hasServerKey' => !empty($s['apiKey']) || (string) config('services.centrifugo.api_key', '') !== '',
             'updatedAt' => $s['updatedAt'] ?? null,
         ]);
     }
 
-    public function updateAblySettings(Request $request): JsonResponse
+    public function updateRealtimeSettings(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'publicKey' => ['nullable', 'string', 'max:500'],
-            'serverKey' => ['nullable', 'string', 'max:500'],
+            'wsUrl' => ['nullable', 'string', 'max:500'],
+            'apiUrl' => ['nullable', 'string', 'max:500'],
+            'apiKey' => ['nullable', 'string', 'max:500'],
+            'tokenHmacSecretKey' => ['nullable', 'string', 'max:500'],
             'channelPrefix' => ['nullable', 'string', 'max:100'],
+            // Legacy field names accepted but mapped safely.
+            'serverKey' => ['nullable', 'string', 'max:500'],
+            'publicKey' => ['nullable', 'string', 'max:500'],
         ]);
-        $current = SystemSetting::getValue('ably', []);
+        $current = SystemSetting::getValue('centrifugo', []);
         if (!is_array($current)) $current = [];
         $next = $current;
-        if (array_key_exists('publicKey', $data)) $next['publicKey'] = trim((string) $data['publicKey']);
-        if (array_key_exists('channelPrefix', $data)) $next['channelPrefix'] = trim((string) $data['channelPrefix']) ?: 'yeha';
-        if (array_key_exists('serverKey', $data)) {
-            $v = trim((string) $data['serverKey']);
-            if ($v !== '' && $v !== '********') $next['serverKey'] = $v;
-            if ($v === '') unset($next['serverKey']);
+        foreach (['wsUrl', 'apiUrl'] as $field) {
+            if (array_key_exists($field, $data)) $next[$field] = trim((string) $data[$field]);
+        }
+        if (array_key_exists('channelPrefix', $data)) {
+            $next['channelPrefix'] = trim((string) $data['channelPrefix']) ?: 'yeha';
+        }
+        foreach (['apiKey', 'tokenHmacSecretKey', 'serverKey'] as $secretField) {
+            if (! array_key_exists($secretField, $data)) continue;
+            $v = trim((string) $data[$secretField]);
+            $target = $secretField === 'serverKey' ? 'apiKey' : $secretField;
+            if ($v !== '' && $v !== '********') $next[$target] = $v;
+            if ($v === '') unset($next[$target]);
         }
         $next['updatedAt'] = now()->toISOString();
-        SystemSetting::setValue('ably', $next);
-        return $this->getAblySettings($request);
+        SystemSetting::setValue('centrifugo', $next);
+        return $this->getRealtimeSettings($request);
     }
 
     public function getAppUpdateSettings(Request $request): JsonResponse
@@ -461,16 +480,29 @@ class SettingController extends Controller
     public function getPublicSettings(): JsonResponse
     {
         $maps = SystemSetting::getValue('maps', []);
-        $ably = SystemSetting::getValue('ably', []);
+        $centrifugo = SystemSetting::getValue('centrifugo', []);
         $fcm = SystemSetting::getValue('fcm', []);
+        $prefix = is_array($centrifugo) ? (string) ($centrifugo['channelPrefix'] ?? '') : '';
+        if ($prefix === '') {
+            $prefix = (string) config('services.centrifugo.channel_prefix', 'yeha');
+        }
+        $wsUrl = is_array($centrifugo) ? (string) ($centrifugo['wsUrl'] ?? '') : '';
+        if ($wsUrl === '') {
+            $wsUrl = (string) config('services.centrifugo.ws_url', '');
+        }
         return response()->json([
             'maps' => [
                 'apiKey' => is_array($maps) ? (string) ($maps['apiKey'] ?? '') : '',
                 'mapId' => is_array($maps) ? (string) ($maps['mapId'] ?? '') : '',
             ],
+            'centrifugo' => [
+                'wsUrl' => $wsUrl,
+                'channelPrefix' => $prefix,
+            ],
+            // Backward-compatible key (no Ably secrets exposed).
             'ably' => [
-                'publicKey' => is_array($ably) ? (string) ($ably['publicKey'] ?? '') : '',
-                'channelPrefix' => is_array($ably) ? (string) ($ably['channelPrefix'] ?? 'yeha') : 'yeha',
+                'publicKey' => '',
+                'channelPrefix' => $prefix,
             ],
             'firebase' => [
                 'projectId' => is_array($fcm) ? (string) ($fcm['projectId'] ?? '') : '',

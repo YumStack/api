@@ -8,7 +8,7 @@ use App\Models\Driver;
 use App\Models\Ride;
 use App\Models\RideDispatchOffer;
 use App\Models\User;
-use App\Services\AblyService;
+use App\Services\CentrifugoService;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -33,17 +33,17 @@ class DispatchAcceptanceTest extends TestCase
         $this->app[\Illuminate\Contracts\Console\Kernel::class]->setArtisan(null);
     }
 
-    private RecordingAblyService $ably;
+    private RecordingCentrifugoService $centrifugo;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->ably = new RecordingAblyService();
-        $this->app->instance(AblyService::class, $this->ably);
+        $this->centrifugo = new RecordingCentrifugoService();
+        $this->app->instance(CentrifugoService::class, $this->centrifugo);
         config([
             'services.dispatch.offer_expiry_seconds' => 60,
             'services.dispatch.default_max_drivers' => 3,
-            'services.ably.key' => '',
+            'services.centrifugo.api_key' => '',
         ]);
     }
 
@@ -178,11 +178,11 @@ class DispatchAcceptanceTest extends TestCase
 
         // Every losing driver receives ride.unavailable + trip.cancelled + FCM cancel.
         $unavailable = array_values(array_filter(
-            $this->ably->messages,
+            $this->centrifugo->messages,
             fn ($m) => $m['name'] === 'ride.unavailable' && ($m['payload']['reason'] ?? '') === 'RIDE_TAKEN'
         ));
         $this->assertCount(19, $unavailable);
-        $this->assertSame(1, count(array_filter($this->ably->messages, fn ($m) => $m['name'] === 'trip.assigned')));
+        $this->assertSame(1, count(array_filter($this->centrifugo->messages, fn ($m) => $m['name'] === 'trip.assigned')));
     }
 
     public function test_events_are_only_published_after_database_commit(): void
@@ -194,11 +194,11 @@ class DispatchAcceptanceTest extends TestCase
         $this->offer($ride, $d1);
         $this->offer($ride, $d2);
 
-        $this->ably->messages = [];
+        $this->centrifugo->messages = [];
         $this->accept('commit-1', $ride->id)->assertOk();
 
         $acceptanceMessages = array_values(array_filter(
-            $this->ably->messages,
+            $this->centrifugo->messages,
             fn ($m) => in_array($m['name'], ['trip.assigned', 'ride.unavailable', 'trip.cancelled'], true)
         ));
         $this->assertNotEmpty($acceptanceMessages);
@@ -240,8 +240,8 @@ class DispatchAcceptanceTest extends TestCase
         $this->accept('double-1', $ride->id)->assertOk();
 
         $this->assertSame(1, RideDispatchOffer::where('ride_id', $ride->id)->where('status', 'accepted')->count());
-        $this->assertSame(1, count(array_filter($this->ably->messages, fn ($m) => $m['name'] === 'trip.assigned')));
-        $this->assertSame(1, count(array_filter($this->ably->messages, fn ($m) => $m['name'] === 'ride.unavailable')));
+        $this->assertSame(1, count(array_filter($this->centrifugo->messages, fn ($m) => $m['name'] === 'trip.assigned')));
+        $this->assertSame(1, count(array_filter($this->centrifugo->messages, fn ($m) => $m['name'] === 'ride.unavailable')));
     }
 
     public function test_expired_offer_cannot_be_accepted(): void
@@ -426,7 +426,7 @@ class DispatchAcceptanceTest extends TestCase
     }
 }
 
-class RecordingAblyService extends AblyService
+class RecordingCentrifugoService extends CentrifugoService
 {
     /** @var array<int,array{channel:string,name:string,payload:array<string,mixed>}> */
     public array $messages = [];
@@ -447,3 +447,6 @@ class RecordingAblyService extends AblyService
         return true;
     }
 }
+
+
+

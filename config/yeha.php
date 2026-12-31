@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 
 return [
     'cache' => [
@@ -15,6 +15,6 @@ return [
         'dashboard_stats_ttl' => (int) env('YEHA_DASHBOARD_STATS_TTL_SECONDS', 30),
         'fare_settings_ttl' => (int) env('YEHA_FARE_SETTINGS_TTL_SECONDS', 1800),
         'online_drivers_ttl' => (int) env('YEHA_ONLINE_DRIVERS_TTL_SECONDS', 60),
-        'stale_heartbeat_seconds' => (int) env('ABLY_STALE_TIMEOUT_SECONDS', 180),
+        'stale_heartbeat_seconds' => (int) env('CENTRIFUGO_STALE_TIMEOUT_SECONDS', 180),
     ],
 ];

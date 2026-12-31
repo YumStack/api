@@ -24,7 +24,7 @@
             defaultLanguage: @json(config('frontend.default_language', 'en')),
             googleMapsApiKey: @json(config('frontend.google_maps_api_key', '')),
             googleMapsMapId: @json(config('frontend.google_maps_map_id', 'DEMO_MAP_ID')),
-            ablyPublicKey: @json(config('frontend.ably_public_key', '')),
+            centrifugoWsUrl: @json(config('frontend.centrifugo_ws_url', '')),
             smsProvider: @json(config('frontend.sms_provider', 'sms_ethiopia')),
             smsBaseUrl: @json(config('frontend.sms_base_url', 'https://smsethiopia.com')),
             smsConfigured: @json((bool) config('frontend.sms_configured', false)),

@@ -248,7 +248,7 @@
     "channel": "Channel",
     "sendBroadcast": "Send Broadcast",
     "history": "Broadcast History",
-    "templates": "Templates & Providers (FCM / Ably)"
+    "templates": "Templates & Providers (FCM / Centrifugo)"
   },
   "reports": {
     "title": "Reports & Business Intelligence",
@@ -265,7 +265,7 @@
     "branding": "White-Label Branding",
     "localization": "Language & Region",
     "pricing": "Fare & Commission Rules",
-    "integrations": "Maps, Ably & Payments",
+    "integrations": "Maps, Centrifugo & Payments",
     "rbac": "Roles & Permission Matrix",
     "auditLogs": "System Audit Logs",
     "primaryColor": "Primary Color",

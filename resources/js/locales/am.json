@@ -247,7 +247,7 @@
     "channel": "መላኪያ መንገድ",
     "sendBroadcast": "መልዕክት ላክ",
     "history": "የተላኩ መልዕክቶች ታሪክ",
-    "templates": "ቅጾች እና አገናኞች (FCM / Ably)"
+    "templates": "ቅጾች እና አገናኞች (FCM / Centrifugo)"
   },
   "reports": {
     "title": "ሪፖርቶች እና ትንተና",

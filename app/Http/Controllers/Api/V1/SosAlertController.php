@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\Driver;
 use App\Models\SosAlert;
-use App\Services\AblyService;
+use App\Services\CentrifugoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 class SosAlertController extends Controller
 {
     // Driver app: create SOS alert
-    public function store(Request $request, AblyService $ably): JsonResponse
+    public function store(Request $request, CentrifugoService $ably): JsonResponse
     {
         $driver = $request->attributes->get('driver');
         $data = $request->validate([
@@ -71,7 +71,7 @@ class SosAlertController extends Controller
     }
 
     // Admin: update status
-    public function update(Request $request, string $id, AblyService $ably): JsonResponse
+    public function update(Request $request, string $id, CentrifugoService $ably): JsonResponse
     {
         $alert = SosAlert::findOrFail($id);
         $data = $request->validate([
@@ -112,7 +112,7 @@ class SosAlertController extends Controller
         ];
     }
 
-    private function publish(AblyService $ably, SosAlert $alert, string $event, array $payload): void
+    private function publish(CentrifugoService $ably, SosAlert $alert, string $event, array $payload): void
     {
         try {
             $prefix = $ably->prefix();
@@ -124,3 +124,4 @@ class SosAlertController extends Controller
         }
     }
 }
+

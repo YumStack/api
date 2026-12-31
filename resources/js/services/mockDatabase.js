@@ -855,7 +855,7 @@ const mockNotifications = [
     id: "not_01",
     companyId: "comp_yeha",
     title: "Alula Aba Nega Airport Staging Rules",
-    message: "All drivers waiting at Alula Aba Nega Airport (MQX) must stage in Zone B and keep Ably status active.",
+    message: "All drivers waiting at Alula Aba Nega Airport (MQX) must stage in Zone B and keep realtime status active.",
     audience: "all_drivers",
     channel: "push",
     recipientCount: 348,

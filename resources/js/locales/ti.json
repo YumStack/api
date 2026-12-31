@@ -247,7 +247,7 @@
     "channel": "መተሓላለፊ መንገዲ",
     "sendBroadcast": "መልእኽቲ ልኣኽ",
     "history": "ታሪኽ ዝተላእኩ መልእኽትታት",
-    "templates": "ቅጥዕታትን ኣገልግሎታትን (FCM / Ably)"
+    "templates": "ቅጥዕታትን ኣገልግሎታትን (FCM / Centrifugo)"
   },
   "reports": {
     "title": "ጸብጻባትን ትንተናን",

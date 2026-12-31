@@ -7,7 +7,7 @@ use App\Models\Driver;
 use App\Models\DriverWallet;
 use App\Models\Ride;
 use App\Models\RideDispatchOffer;
-use App\Services\AblyService;
+use App\Services\CentrifugoService;
 use App\Services\FcmService;
 use App\Services\WalletService;
 use App\Services\YehaCacheService;
@@ -113,7 +113,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function dispatch(Request $request, string $rideId, AblyService $ably): JsonResponse
+    public function dispatch(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
     {
         $data = $request->validate([
             'driver_ids' => ['nullable', 'array'],
@@ -260,7 +260,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function dispatchStatus(string $rideId, AblyService $ably): JsonResponse
+    public function dispatchStatus(string $rideId, CentrifugoService $ably): JsonResponse
     {
         $now = now();
         $cancelled = false;
@@ -357,7 +357,7 @@ class DispatchController extends Controller
         return $cancelled;
     }
 
-    private function publishCancelledStatus(AblyService $ably, string $rideId, Carbon $now): void
+    private function publishCancelledStatus(CentrifugoService $ably, string $rideId, Carbon $now): void
     {
         if (! $ably->enabled()) {
             return;
@@ -377,7 +377,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function expireSession(Request $request, string $rideId, AblyService $ably): JsonResponse
+    public function expireSession(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
     {
         $now = now();
         $driverIds = [];
@@ -434,7 +434,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function cancel(Request $request, string $rideId, AblyService $ably): JsonResponse
+    public function cancel(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
     {
         $data = $request->validate([
             'reason' => ['nullable', 'string', 'max:500'],
@@ -506,7 +506,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function driverOffers(Request $request, AblyService $ably): JsonResponse
+    public function driverOffers(Request $request, CentrifugoService $ably): JsonResponse
     {
         $driver = $request->attributes->get('driver');
         $now = now();
@@ -561,7 +561,7 @@ class DispatchController extends Controller
         return response()->json(['data' => $result]);
     }
 
-    public function accept(Request $request, string $rideId, AblyService $ably): JsonResponse
+    public function accept(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
     {
         $driver = $request->attributes->get('driver');
         $now = now();
@@ -745,7 +745,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function reject(Request $request, string $rideId, AblyService $ably): JsonResponse
+    public function reject(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
     {
         $driver = $request->attributes->get('driver');
         $data = $request->validate(['reason' => ['nullable', 'string', 'max:500']]);
@@ -904,7 +904,7 @@ class DispatchController extends Controller
         return $stale->pluck('ride_id')->map(fn ($id) => (string) $id)->unique()->values()->all();
     }
 
-    private function notifyUnavailable(AblyService $ably, string $driverId, string $rideId, string $reason, ?Carbon $now = null): void
+    private function notifyUnavailable(CentrifugoService $ably, string $driverId, string $rideId, string $reason, ?Carbon $now = null): void
     {
         if ($driverId === '' || $rideId === '') return;
         $now = $now ?: now();
@@ -1107,7 +1107,7 @@ class DispatchController extends Controller
      */
     private function onlineAvailableDriversQuery(?string $companyId)
     {
-        $staleAfter = max(60, (int) config('services.ably.stale_timeout_seconds', 180));
+        $staleAfter = max(60, (int) config('services.centrifugo.stale_timeout_seconds', 180));
         $heartbeatCutoff = now()->subSeconds($staleAfter);
         $locationCutoff = now()->subSeconds(max(30, (int) config('services.dispatch.location_stale_after_seconds', 120)));
 
@@ -1171,7 +1171,7 @@ class DispatchController extends Controller
         return $earth * $c;
     }
 
-    private function publishToDriver(AblyService $ably, string $driverId, string $event, array $payload): void
+    private function publishToDriver(CentrifugoService $ably, string $driverId, string $event, array $payload): void
     {
         if (!$ably->enabled()) return;
         try {
@@ -1181,7 +1181,7 @@ class DispatchController extends Controller
         }
     }
 
-    private function publishDrivers(AblyService $ably, string $event, array $payload): void
+    private function publishDrivers(CentrifugoService $ably, string $event, array $payload): void
     {
         if (!$ably->enabled()) return;
         try {
@@ -1191,4 +1191,6 @@ class DispatchController extends Controller
         }
     }
 }
+
+
 

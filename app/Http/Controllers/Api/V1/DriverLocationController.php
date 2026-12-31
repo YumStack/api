@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\Driver;
 use App\Models\DriverLocation;
-use App\Services\AblyService;
+use App\Services\CentrifugoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 
 class DriverLocationController extends Controller
 {
-    public function update(Request $request, AblyService $ably): JsonResponse
+    public function update(Request $request, CentrifugoService $ably): JsonResponse
     {
         /** @var Driver $driver */
         $driver = $request->attributes->get('driver');
@@ -107,7 +107,7 @@ class DriverLocationController extends Controller
 
         if ($ably->enabled()) {
             try {
-                $ably->publish($ably->prefix() . ':drivers', 'driver.location.updated', $payload);
+                $ably->publishAsync($ably->prefix() . ':drivers', 'driver.location.updated', $payload);
             } catch (\Throwable $e) {
                 report($e);
             }
@@ -125,3 +125,4 @@ class DriverLocationController extends Controller
         ]);
     }
 }
+

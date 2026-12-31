@@ -16,7 +16,7 @@ use Illuminate\Validation\Rule;
 
 class DriverController extends Controller
 {
-    public function index(Request $request, \App\Services\AblyService $ably): JsonResponse
+    public function index(Request $request, \App\Services\CentrifugoService $ably): JsonResponse
     {
         $query = Driver::query()->orderBy('name');
 
@@ -63,7 +63,7 @@ class DriverController extends Controller
         $activeTripDriverIds = $activeTrips->map(fn($r) => $r->id)->all();
         $activeTripDriverIds = array_flip(array_values($activeTripDriverIds));
 
-        $staleAfter = max(60, (int) config('services.ably.stale_timeout_seconds', 180));
+        $staleAfter = max(60, (int) config('services.centrifugo.stale_timeout_seconds', 180));
 
         return response()->json([
             'data' => $drivers->map(function (Driver $driver) use ($stats, $wallets, $activeTrips, $staleAfter, $ably) {
@@ -648,3 +648,5 @@ class DriverController extends Controller
         return response()->json(['ok' => true]);
     }
 }
+
+

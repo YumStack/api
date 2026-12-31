@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Models\Driver;
 use App\Models\Ride;
 use App\Models\User;
-use App\Services\AblyService;
+use App\Services\CentrifugoService;
 use App\Services\YehaCacheService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -47,7 +47,7 @@ class DriverAvailabilityCoordinatorApiTest extends TestCase
 
     public function test_online_switch_returns_canonical_version_and_redis_presence(): void
     {
-        config(['services.ably.heartbeat_interval_seconds' => 45]);
+        config(['services.centrifugo.heartbeat_interval_seconds' => 45]);
         $driver = $this->driver();
         $cache = app(YehaCacheService::class);
 
@@ -149,10 +149,10 @@ class DriverAvailabilityCoordinatorApiTest extends TestCase
         $cache = app(YehaCacheService::class);
         $cache->cacheDriverState($driver);
 
-        $ably = $this->createMock(AblyService::class);
-        $ably->method('enabled')->willReturn(true);
-        $ably->expects($this->never())->method('publish');
-        $this->app->instance(AblyService::class, $ably);
+        $centrifugo = $this->createMock(CentrifugoService::class);
+        $centrifugo->method('enabled')->willReturn(true);
+        $centrifugo->expects($this->never())->method('publish');
+        $this->app->instance(CentrifugoService::class, $centrifugo);
 
         $originalHeartbeat = $driver->last_heartbeat_at->copy();
         $this->withToken(self::TOKEN)
@@ -266,3 +266,5 @@ class DriverAvailabilityCoordinatorApiTest extends TestCase
         $this->assertSame('ride_logout_guard', $driver->fresh()->active_trip_id);
     }
 }
+
+

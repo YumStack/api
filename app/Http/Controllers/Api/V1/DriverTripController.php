@@ -196,7 +196,7 @@ class DriverTripController extends Controller
             $driver->last_seen_at = now();
             $driver->offline_reason = null;
             $driver->save();
-            $ably = app(\App\Services\AblyService::class);
+            $ably = app(\App\Services\CentrifugoService::class);
             if ($ably->enabled()) {
                 $payload = [
                     'driverId' => $driver->id,
@@ -745,7 +745,7 @@ class DriverTripController extends Controller
                 $driver->last_seen_at = now();
                 $driver->last_location_at = now();
                 $driver->save();
-                $ably = app(\App\Services\AblyService::class);
+                $ably = app(\App\Services\CentrifugoService::class);
                 if ($ably->enabled()) {
                     $payload = [
                         'driverId' => $driver->id,
@@ -932,7 +932,7 @@ class DriverTripController extends Controller
     private function publishTripEvent(Ride $ride, string $event, array $payload): void
     {
         try {
-            $ably = app(\App\Services\AblyService::class);
+            $ably = app(\App\Services\CentrifugoService::class);
             if (! $ably->enabled()) {
                 return;
             }
@@ -967,3 +967,4 @@ class DriverTripController extends Controller
         return $reference;
     }
 }
+

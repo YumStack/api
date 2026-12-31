@@ -12,7 +12,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useTenantStore } from '@/stores/app';
 import { useToastStore } from '@/stores/toast';
 import { formatCurrency } from '@/utils/formatters';
-import { createClient } from '@ably/pubsub-device';
+import { Centrifuge } from 'centrifuge';
 
 const { t } = useI18n();
 const authStore = useAuthStore();
@@ -197,8 +197,8 @@ const columns = computed(() => [
 const realtimeState = ref('connecting'); // connecting | live | polling | offline
 const lastUpdatedAt = ref(null);
 let pollTimer = null;
-let ablyClient = null;
-let ablyChannel = null;
+let centrifugeClient = null;
+let centrifugeSub = null;
 
 function cacheKey() { return `drivers_cache_${tenantStore.activeCompanyId || 'all'}`; }
 function loadCache() {
@@ -226,7 +226,7 @@ async function loadDrivers(opts = {}) {
     drivers.value = Array.isArray(list) ? list : [];
     lastUpdatedAt.value = new Date().toISOString();
     saveCache(drivers.value);
-    if (realtimeState.value !== 'live') realtimeState.value = ablyClient ? 'polling' : realtimeState.value;
+    if (realtimeState.value !== 'live') realtimeState.value = centrifugeClient ? 'polling' : realtimeState.value;
   } catch (e) {
     if (!drivers.value.length) loadCache();
     if (realtimeState.value !== 'live') realtimeState.value = 'offline';
@@ -280,42 +280,58 @@ async function startRealtime() {
       return;
     }
     const { httpClient } = await import('@/services/api');
-    ablyClient = createClient({
-      authCallback: async (_, callback) => {
-        try {
-          const tokenRes = await httpClient.post('/admin/realtime/ably-token');
-          callback(null, tokenRes.data?.data?.tokenRequest || tokenRes.data?.tokenRequest);
-        } catch (err) {
-          callback(err?.message || 'Ably token error', null);
-        }
+    const tokenRes = await httpClient.post('/admin/realtime/token');
+    const tokenData = tokenRes.data?.data || tokenRes.data || {};
+    const wsUrl = cfg.wsUrl || tokenData.wsUrl;
+    const connectionToken = tokenData.connectionToken || tokenData.token;
+    const channels = tokenData.channels || cfg.channels || {};
+    const channelName = channels.drivers || cfg.channels?.drivers || `${cfg.channelPrefix || 'yeha'}:drivers`;
+    if (!wsUrl || !connectionToken) {
+      realtimeState.value = 'polling';
+      return;
+    }
+
+    centrifugeClient = new Centrifuge(wsUrl, {
+      token: connectionToken,
+      getToken: async () => {
+        const fresh = await httpClient.post('/admin/realtime/token');
+        const d = fresh.data?.data || fresh.data || {};
+        return d.connectionToken || d.token;
       },
     });
-    ablyClient.connection.on((stateChange) => {
-      if (stateChange?.current === 'connected') realtimeState.value = 'live';
-      else if (stateChange?.current === 'disconnected' || stateChange?.current === 'suspended') realtimeState.value = 'polling';
-      else if (stateChange?.current === 'failed' || stateChange?.current === 'closed') realtimeState.value = 'polling';
+    centrifugeClient.on('connected', () => { realtimeState.value = 'live'; });
+    centrifugeClient.on('disconnected', () => { realtimeState.value = 'polling'; });
+    centrifugeClient.on('error', () => { realtimeState.value = 'polling'; });
+
+    const subTokens = tokenData.subscriptionTokens || {};
+    centrifugeSub = centrifugeClient.newSubscription(channelName, {
+      token: subTokens[channelName],
+      getToken: async () => {
+        const fresh = await httpClient.post('/admin/realtime/token');
+        const d = fresh.data?.data || fresh.data || {};
+        return (d.subscriptionTokens || {})[channelName];
+      },
     });
-    const channelName = cfg.channels?.drivers || `${cfg.channelPrefix || 'yeha'}:drivers`;
-    ablyChannel = ablyClient.channels.get(channelName);
-    ablyChannel.subscribe((msg) => {
-      const p = msg?.data || {};
-      // event types from backend: availability.changed, driver.heartbeat
+    centrifugeSub.on('publication', (ctx) => {
+      const p = ctx?.data?.payload || ctx?.data?.data || ctx?.data || {};
+      // event types from backend: availability.changed, driver.heartbeat, driver.location.updated
       upsertDriver(p);
-      // when heartbeat/availability arrives, refresh counts quickly but keep it light
       realtimeState.value = 'live';
     });
+    centrifugeSub.subscribe();
+    centrifugeClient.connect();
     realtimeState.value = 'live';
   } catch (e) {
-    console.warn('Ably realtime unavailable, falling back to polling', e);
+    console.warn('Centrifugo realtime unavailable, falling back to polling', e);
     realtimeState.value = 'polling';
   }
 }
 
 function stopRealtime() {
-  try { ablyChannel?.unsubscribe(); } catch (_) {}
-  try { ablyClient?.close(); } catch (_) {}
-  ablyChannel = null;
-  ablyClient = null;
+  try { centrifugeSub?.unsubscribe?.(); centrifugeSub?.removeAllListeners?.(); } catch (_) {}
+  try { centrifugeClient?.disconnect?.(); centrifugeClient?.removeAllListeners?.(); } catch (_) {}
+  centrifugeSub = null;
+  centrifugeClient = null;
 }
 
 function startPolling() {
@@ -556,7 +572,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="inline-flex items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold dark:border-neutral-700 dark:bg-neutral-900">
             <span class="h-2 w-2 rounded-full" :class="realtimeState==='live' ? 'bg-emerald-500 animate-pulse' : realtimeState==='connecting' || realtimeState==='polling' ? 'bg-amber-500 animate-pulse' : 'bg-red-500'"></span>
-            <span>{{ realtimeState==='live' ? 'Real-time (Ably)' : realtimeState==='connecting' ? 'Connecting...' : realtimeState==='polling' ? 'Live polling' : 'Offline cache' }}</span>
+            <span>{{ realtimeState==='live' ? 'Real-time (Centrifugo)' : realtimeState==='connecting' ? 'Connecting...' : realtimeState==='polling' ? 'Live polling' : 'Offline cache' }}</span>
             <span v-if="lastUpdatedAt" class="text-neutral-500 dark:text-neutral-400">? {{ new Date(lastUpdatedAt).toLocaleTimeString() }}</span>
           </div>
         </div>
@@ -686,7 +702,7 @@ onBeforeUnmount(() => {
     <SlideDrawer
       :open="Boolean(selectedDriver)"
       :title="selectedDriver?.name || ''"
-      :subtitle="selectedDriver ? `${selectedDriver.vehicleModel || ''} • ${selectedDriver.plateNumber || ''}` : ''"
+      :subtitle="selectedDriver ? `${selectedDriver.vehicleModel || ''} ï¿½ ${selectedDriver.plateNumber || ''}` : ''"
       @close="selectedDriver = null; editing = false"
     >
       <div v-if="selectedDriver" class="space-y-5 text-sm">
@@ -965,8 +981,8 @@ onBeforeUnmount(() => {
             <div class="font-bold text-neutral-950 dark:text-white">{{ mapDriver.name }}</div>
             <div class="text-xs text-neutral-600 dark:text-neutral-300">
               {{ getDriverLatLng(mapDriver) ? `${getDriverLatLng(mapDriver).lat.toFixed(5)}, ${getDriverLatLng(mapDriver).lng.toFixed(5)}` : 'No location' }}
-              <span v-if="getDriverLatLng(mapDriver)?.accuracy != null"> • Acc {{ Number(getDriverLatLng(mapDriver).accuracy).toFixed(0) }}m</span>
-              <span> • {{ statusOf(mapDriver) === 'on_trip' ? 'On Trip' : statusOf(mapDriver) }}</span>
+              <span v-if="getDriverLatLng(mapDriver)?.accuracy != null"> ï¿½ Acc {{ Number(getDriverLatLng(mapDriver).accuracy).toFixed(0) }}m</span>
+              <span> ï¿½ {{ statusOf(mapDriver) === 'on_trip' ? 'On Trip' : statusOf(mapDriver) }}</span>
             </div>
             <div class="text-[11px] text-neutral-500">Last update: {{ formatTime((getDriverLatLng(mapDriver) || {}).lastSeenAt || mapDriver.lastLocationAt) }}</div>
           </div>

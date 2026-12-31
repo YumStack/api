@@ -76,6 +76,8 @@ Route::prefix('v1')->group(function () {
         Route::post('logout', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'logout']);
         Route::get('realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'config']);
         Route::post('realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
+        Route::post('realtime/centrifugo-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
+        Route::post('realtime/token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
 
         Route::get('sos', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'myAlerts']);
         Route::post('sos', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'store'])->middleware('throttle:10,1');
@@ -224,8 +226,10 @@ Route::prefix('v1')->group(function () {
         Route::put('settings/fcm', [SettingController::class, 'updateFcmSettings']);
         Route::get('settings/maps', [SettingController::class, 'getMapsSettings']);
         Route::put('settings/maps', [SettingController::class, 'updateMapsSettings']);
-        Route::get('settings/ably', [SettingController::class, 'getAblySettings']);
-        Route::put('settings/ably', [SettingController::class, 'updateAblySettings']);
+        Route::get('settings/ably', [SettingController::class, 'getRealtimeSettings']);
+        Route::get('settings/centrifugo', [SettingController::class, 'getRealtimeSettings']);
+        Route::put('settings/ably', [SettingController::class, 'updateRealtimeSettings']);
+        Route::put('settings/centrifugo', [SettingController::class, 'updateRealtimeSettings']);
         Route::get('settings/app-update', [SettingController::class, 'getAppUpdateSettings']);
         Route::put('settings/app-update', [SettingController::class, 'updateAppUpdateSettings']);
         Route::get('settings/superadmin-account', [SettingController::class, 'getSuperAdminAccount']);
@@ -233,6 +237,8 @@ Route::prefix('v1')->group(function () {
 
         Route::get('admin/realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminConfig']);
         Route::post('admin/realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminToken']);
+        Route::post('admin/realtime/centrifugo-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminToken']);
+        Route::post('admin/realtime/token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminToken']);
 
         Route::prefix('admin/backups')->group(function () {
             Route::get('/', [\App\Http\Controllers\Api\Admin\GoogleDriveBackupAdminController::class, 'index']);
@@ -245,6 +251,7 @@ Route::prefix('v1')->group(function () {
         });
     });
 });
+
 
 
 

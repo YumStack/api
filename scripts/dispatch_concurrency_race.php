@@ -9,7 +9,7 @@ if ($dbName === ($_ENV['DB_DATABASE'] ?? '')) { fwrite(STDERR, "Refusing to use 
 $pdo = new PDO("mysql:host={$host};port={$port}", $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $pdo->exec("DROP DATABASE IF EXISTS `{$dbName}`"); $pdo->exec("CREATE DATABASE `{$dbName}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
 echo "Created DB {$dbName}\n";
-$env = $_ENV; $env['APP_ENV']='testing'; $env['DB_CONNECTION']='mysql'; $env['DB_DATABASE']=$dbName; $env['CACHE_STORE']='array'; $env['QUEUE_CONNECTION']='sync'; $env['SESSION_DRIVER']='array'; $env['ABLY_KEY']='';
+$env = $_ENV; $env['APP_ENV']='testing'; $env['DB_CONNECTION']='mysql'; $env['DB_DATABASE']=$dbName; $env['CACHE_STORE']='array'; $env['QUEUE_CONNECTION']='sync'; $env['SESSION_DRIVER']='array'; $env['CENTRIFUGO_API_KEY']=''; $env['CENTRIFUGO_TOKEN_HMAC_SECRET_KEY']='';
 $proc = proc_open('php artisan migrate:fresh --force', [1=>['pipe','w'],2=>['pipe','w']], $pipes, $root, array_merge(getenv(), $env));
 $out=stream_get_contents($pipes[1]); $err=stream_get_contents($pipes[2]); foreach($pipes as $p) fclose($p); $code=proc_close($proc); echo $out,$err; if($code!==0) exit($code);
 putenv('DB_CONNECTION=mysql'); putenv("DB_DATABASE={$dbName}"); $_ENV['DB_CONNECTION']='mysql'; $_ENV['DB_DATABASE']=$dbName; $_SERVER['DB_CONNECTION']='mysql'; $_SERVER['DB_DATABASE']=$dbName;

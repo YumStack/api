@@ -8,7 +8,7 @@ return [
     |
     | These values are injected into the SPA via resources/views/app.blade.php
     | as window.config. Keep only public/browser-safe values here.
-    | NEVER expose secret keys (e.g. Ably secret, server-side API secrets).
+    | NEVER expose secret keys (e.g. Centrifugo API key/token secret, server-side API secrets).
     |
     */
 
@@ -23,8 +23,8 @@ return [
     'google_maps_api_key' => env('VITE_GOOGLE_MAPS_API_KEY', ''),
     'google_maps_map_id' => env('VITE_GOOGLE_MAPS_MAP_ID', 'DEMO_MAP_ID'),
 
-    // Ably Realtime (PUBLIC key only)
-    'ably_public_key' => env('VITE_ABLY_PUBLIC_KEY', ''),
+    // Centrifugo Realtime (PUBLIC websocket URL only; no secrets)
+    'centrifugo_ws_url' => env('VITE_CENTRIFUGO_WS_URL', env('CENTRIFUGO_WS_URL', '')),
 
     // SMS Gateway (browser-safe status only; never expose API key)
     'sms_provider' => env('SMS_PROVIDER', 'sms_ethiopia'),

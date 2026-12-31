@@ -8,7 +8,7 @@ use App\Models\Driver;
 use App\Models\FareSetting;
 use App\Models\Passenger;
 use App\Models\Ride;
-use App\Services\AblyService;
+use App\Services\CentrifugoService;
 use App\Services\FareCalculator;
 use App\Services\RoutingService;
 use App\Support\EthiopianPhone;
@@ -48,7 +48,7 @@ class RideController extends Controller
      * resolution (respecting unique phone), route distance guard, and fare
      * calculation. Safe against duplicate submits via clientRequestId.
      */
-    public function store(Request $request, RoutingService $routing, AblyService $ably): JsonResponse
+    public function store(Request $request, RoutingService $routing, CentrifugoService $ably): JsonResponse
     {
         $data = $request->validate([
             'clientRequestId' => ['nullable', 'string', 'max:80'],
@@ -359,7 +359,7 @@ class RideController extends Controller
         ], 201);
     }
 
-    public function updateStatus(Request $request, string $rideId, AblyService $ably): JsonResponse
+    public function updateStatus(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
     {
         $data = $request->validate([
             'status' => ['required', 'in:pending,searching,driver_assigned,accepted,driver_arriving,arrived,in_progress,completed,cancelled'],
@@ -451,3 +451,4 @@ class RideController extends Controller
         return $reference;
     }
 }
+
