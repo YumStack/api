@@ -50,6 +50,13 @@ const isRoadRoute = computed(() => props.route?.source === 'osrm');
 
     <!-- Active calculation -->
     <div v-else class="p-4">
+      <div class="mb-3 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] dark:border-emerald-900/50 dark:bg-emerald-950/20">
+        <div>
+          <span class="font-semibold text-emerald-800 dark:text-emerald-300">Fare rule (auto)</span>
+          <span v-if="fare.startTime && fare.endTime" class="ml-2 text-emerald-700/80 dark:text-emerald-400/80">{{ fare.startTime }}–{{ fare.endTime }}</span>
+        </div>
+        <span class="font-mono font-semibold text-emerald-900 dark:text-emerald-200">{{ fare.label || fare.category || 'Auto (by time)' }}</span>
+      </div>
       <div class="grid grid-cols-3 gap-2">
         <div class="rounded-lg border border-neutral-200/80 bg-white px-2.5 py-2 dark:border-neutral-800 dark:bg-neutral-900">
           <div class="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">

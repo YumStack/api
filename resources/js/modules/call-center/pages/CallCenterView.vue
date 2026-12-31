@@ -679,7 +679,7 @@ async function handleBookNow() {
       pickup: form.pickup,
       destination: form.destination,
       serviceType: form.serviceType || 'ride',
-      category: form.category || undefined,
+      // category auto-selected by server time/fare rules
       paymentMethod: form.paymentMethod || 'cash',
       notes: form.notes || undefined,
       clientRequestId: clientRequestId.value,
@@ -806,8 +806,8 @@ async function recalculateRouteAndFare() {
     const cat = fareCategories.value.find((c) => c.category === form.category) || fareCategories.value[0];
     fareBreakdown.value = cat ? buildFareBreakdown(route, cat) : {
       currency: 'ETB',
-      category: form.category || 'yeha_normal',
-      label: 'Yeha-Normal',
+      category: undefined,
+      label: 'Auto (by time)',
       distanceKm: route.distanceKm,
       durationMin,
       baseFare: 0, perKm: 0, perMinute: 0, distanceFare: 0, timeFare: 0,
@@ -1221,22 +1221,6 @@ onBeforeUnmount(() => {
               :error="formErrors.destination"
               @update:model-value="formErrors.destination = ''"
             />
-          </div>
-
-          <!-- 4. VEHICLE CATEGORY (when multiple active) -->
-          <div v-if="fareCategories.length > 1">
-            <label for="cc-category" class="mb-1 block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-              Ride Category
-            </label>
-            <select
-              id="cc-category"
-              v-model="form.category"
-              class="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-xs font-semibold text-neutral-950 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
-            >
-              <option v-for="cat in fareCategories" :key="cat.category" :value="cat.category">
-                {{ cat.label }} ({{ Number(cat.perKm).toFixed(0) }}/km)
-              </option>
-            </select>
           </div>
 
           <!-- 5. DISTANCE, DURATION, PRICE & CALCULATION BREAKDOWN -->
