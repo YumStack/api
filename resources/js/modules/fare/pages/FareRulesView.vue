@@ -13,8 +13,10 @@ const carTypeRules = computed(() => schedules.value.filter((s) => !s.startTime |
 const timeRules = computed(() => schedules.value.filter((s) => s.startTime && s.endTime));
 const currentCategory = ref('');
 const timezone = ref('Africa/Addis_Ababa');
-// Car type pricing = fixed base (130) + per-car add-on (e.g. +20 => 150).
+// Car type pricing = fixed baseline (130 base / 40 per km / 3 per min) + per-car add-ons.
 const CAR_TYPE_BASE_FARE = 130;
+const CAR_TYPE_BASE_PER_KM = 40;
+const CAR_TYPE_BASE_PER_MINUTE = 3;
 
 const form = reactive({
   category: '',
@@ -24,6 +26,8 @@ const form = reactive({
   startTime: '06:00',
   endTime: '14:00',
   baseAddOn: 0,
+  kmAddOn: 0,
+  timeAddOn: 0,
   baseFare: 130,
   perKm: 40,
   perMinute: 3,
@@ -34,6 +38,8 @@ const form = reactive({
 });
 
 const effectiveCarBaseFare = computed(() => CAR_TYPE_BASE_FARE + Math.max(0, Number(form.baseAddOn || 0)));
+const effectiveCarPerKm = computed(() => CAR_TYPE_BASE_PER_KM + Math.max(0, Number(form.kmAddOn || 0)));
+const effectiveCarPerMinute = computed(() => CAR_TYPE_BASE_PER_MINUTE + Math.max(0, Number(form.timeAddOn || 0)));
 
 const preview = reactive({ distanceKm: 5, durationMin: 15, result: null, loading: false, error: '' });
 
@@ -41,7 +47,7 @@ const isEditing = computed(() => !!form.category);
 
 function emptyForm(ruleType = 'time_based') {
   const isTime = ruleType === 'time_based';
-  return { category:'', ruleType, scheduleKey:'', label:'', startTime: isTime ? '06:00' : '', endTime: isTime ? '14:00' : '', baseAddOn:0, baseFare:130, perKm:40, perMinute:3, commissionPercent:15, currency:'ETB', isActive: !isTime ? false : true, sortOrder:0 };
+  return { category:'', ruleType, scheduleKey:'', label:'', startTime: isTime ? '06:00' : '', endTime: isTime ? '14:00' : '', baseAddOn:0, kmAddOn:0, timeAddOn:0, baseFare:130, perKm:40, perMinute:3, commissionPercent:15, currency:'ETB', isActive: !isTime ? false : true, sortOrder:0 };
 }
 
 function resetForm(ruleType = 'time_based') { Object.assign(form, emptyForm(ruleType)); }
@@ -58,6 +64,8 @@ function editSchedule(s) {
     startTime: s.startTime || '',
     endTime: s.endTime || '',
     baseAddOn: ruleType === 'car_type' ? Math.max(0, Number(s.baseFare ?? 0) - CAR_TYPE_BASE_FARE) : 0,
+    kmAddOn: ruleType === 'car_type' ? Math.max(0, Number(s.perKm ?? 0) - CAR_TYPE_BASE_PER_KM) : 0,
+    timeAddOn: ruleType === 'car_type' ? Math.max(0, Number(s.perMinute ?? 0) - CAR_TYPE_BASE_PER_MINUTE) : 0,
     baseFare: Number(s.baseFare ?? 0),
     perKm: Number(s.perKm ?? 0),
     perMinute: Number(s.perMinute ?? 0),
@@ -162,12 +170,11 @@ async function load() {
 
 function validatePayload() {
   if (!form.label.trim()) return 'Label is required.';
-  if (Number(form.perKm) < 0 || Number(form.perMinute) < 0) return 'Fare values must be 0 or greater.';
   if (form.ruleType === 'time_based') {
-    if (Number(form.baseFare) < 0) return 'Base fare must be 0 or greater.';
+    if (Number(form.baseFare) < 0 || Number(form.perKm) < 0 || Number(form.perMinute) < 0) return 'Fare values must be 0 or greater.';
     if (!form.startTime || !form.endTime) return 'Start and end time are required for time-based rules.';
   } else {
-    if (Number(form.baseAddOn || 0) < 0) return 'Base add-on must be 0 or greater.';
+    if (Number(form.baseAddOn || 0) < 0 || Number(form.kmAddOn || 0) < 0 || Number(form.timeAddOn || 0) < 0) return 'Add-on values must be 0 or greater.';
   }
   if (Number(form.commissionPercent) < 0 || Number(form.commissionPercent) > 100) return 'Commission must be between 0 and 100.';
   return '';
@@ -185,8 +192,8 @@ async function save() {
     startTime: isTime ? (form.startTime || null) : null,
     endTime: isTime ? (form.endTime || null) : null,
     baseFare: effectiveBase,
-    perKm: Number(form.perKm),
-    perMinute: Number(form.perMinute),
+    perKm: isTime ? Number(form.perKm) : effectiveCarPerKm.value,
+    perMinute: isTime ? Number(form.perMinute) : effectiveCarPerMinute.value,
     minimumFare: effectiveBase,
     commissionPercent: Number(form.commissionPercent),
     currency: form.currency || 'ETB',
@@ -383,14 +390,51 @@ onMounted(async () => { await load(); await refreshNow(); });
             </div>
 
             <template v-if="form.ruleType === 'car_type'">
-              <div>
-                <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Fixed base ({{ form.currency }})</label>
-                <div class="mt-1 rounded-lg border border-neutral-200 bg-neutral-100 px-3 py-2 text-sm font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300">{{ CAR_TYPE_BASE_FARE }} {{ form.currency }}</div>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Add on to base ({{ form.currency }})</label>
-                <input v-model.number="form.baseAddOn" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900 focus:border-emerald-500 focus:outline-none dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200" placeholder="20" />
-                <p class="mt-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">{{ CAR_TYPE_BASE_FARE }} + {{ Number(form.baseAddOn || 0) }} = {{ effectiveCarBaseFare }} {{ form.currency }} base fare</p>
+              <div class="sm:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 dark:border-emerald-900/40 dark:bg-emerald-950/20">
+                <p class="mb-2 text-[11px] font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                  Car type add-ons &middot; baseline {{ CAR_TYPE_BASE_FARE }} base / {{ CAR_TYPE_BASE_PER_KM }} km / {{ CAR_TYPE_BASE_PER_MINUTE }} min
+                </p>
+                <div class="space-y-2.5">
+                  <div class="grid items-center gap-2 sm:grid-cols-[1fr_150px_1fr]">
+                    <div>
+                      <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Base fare</label>
+                      <div class="mt-1 rounded-lg border border-neutral-200 bg-neutral-100 px-3 py-2 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300">Fixed {{ CAR_TYPE_BASE_FARE }} {{ form.currency }}</div>
+                    </div>
+                    <div>
+                      <label class="block text-xs font-bold text-emerald-800 dark:text-emerald-300">Add on to base ({{ form.currency }})</label>
+                      <input v-model.number="form.baseAddOn" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border border-emerald-300 bg-white px-3 py-2 text-sm font-semibold text-emerald-900 focus:border-emerald-500 focus:outline-none dark:border-emerald-800 dark:bg-neutral-950 dark:text-emerald-200" placeholder="20" />
+                    </div>
+                    <div class="rounded-lg bg-emerald-100/80 px-3 py-2 text-xs font-bold text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-200">
+                      {{ CAR_TYPE_BASE_FARE }} + {{ Number(form.baseAddOn || 0) }} = {{ effectiveCarBaseFare }} {{ form.currency }} base
+                    </div>
+                  </div>
+                  <div class="grid items-center gap-2 sm:grid-cols-[1fr_150px_1fr]">
+                    <div>
+                      <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Per km</label>
+                      <div class="mt-1 rounded-lg border border-neutral-200 bg-neutral-100 px-3 py-2 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300">Fixed {{ CAR_TYPE_BASE_PER_KM }} {{ form.currency }}/km</div>
+                    </div>
+                    <div>
+                      <label class="block text-xs font-bold text-emerald-800 dark:text-emerald-300">Add on to km ({{ form.currency }})</label>
+                      <input v-model.number="form.kmAddOn" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border border-emerald-300 bg-white px-3 py-2 text-sm font-semibold text-emerald-900 focus:border-emerald-500 focus:outline-none dark:border-emerald-800 dark:bg-neutral-950 dark:text-emerald-200" placeholder="10" />
+                    </div>
+                    <div class="rounded-lg bg-emerald-100/80 px-3 py-2 text-xs font-bold text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-200">
+                      {{ CAR_TYPE_BASE_PER_KM }} + {{ Number(form.kmAddOn || 0) }} = {{ effectiveCarPerKm }} {{ form.currency }}/km
+                    </div>
+                  </div>
+                  <div class="grid items-center gap-2 sm:grid-cols-[1fr_150px_1fr]">
+                    <div>
+                      <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Per minute</label>
+                      <div class="mt-1 rounded-lg border border-neutral-200 bg-neutral-100 px-3 py-2 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300">Fixed {{ CAR_TYPE_BASE_PER_MINUTE }} {{ form.currency }}/min</div>
+                    </div>
+                    <div>
+                      <label class="block text-xs font-bold text-emerald-800 dark:text-emerald-300">Add on to time ({{ form.currency }})</label>
+                      <input v-model.number="form.timeAddOn" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border border-emerald-300 bg-white px-3 py-2 text-sm font-semibold text-emerald-900 focus:border-emerald-500 focus:outline-none dark:border-emerald-800 dark:bg-neutral-950 dark:text-emerald-200" placeholder="2" />
+                    </div>
+                    <div class="rounded-lg bg-emerald-100/80 px-3 py-2 text-xs font-bold text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-200">
+                      {{ CAR_TYPE_BASE_PER_MINUTE }} + {{ Number(form.timeAddOn || 0) }} = {{ effectiveCarPerMinute }} {{ form.currency }}/min
+                    </div>
+                  </div>
+                </div>
               </div>
             </template>
             <div v-else>
