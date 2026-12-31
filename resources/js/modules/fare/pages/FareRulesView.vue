@@ -13,6 +13,8 @@ const carTypeRules = computed(() => schedules.value.filter((s) => !s.startTime |
 const timeRules = computed(() => schedules.value.filter((s) => s.startTime && s.endTime));
 const currentCategory = ref('');
 const timezone = ref('Africa/Addis_Ababa');
+// Car type pricing = fixed base (130) + per-car add-on (e.g. +20 => 150).
+const CAR_TYPE_BASE_FARE = 130;
 
 const form = reactive({
   category: '',
@@ -21,15 +23,17 @@ const form = reactive({
   label: '',
   startTime: '06:00',
   endTime: '14:00',
+  baseAddOn: 0,
   baseFare: 130,
   perKm: 40,
   perMinute: 3,
-  minimumFare: 130,
   commissionPercent: 15,
   currency: 'ETB',
   isActive: true,
   sortOrder: 0,
 });
+
+const effectiveCarBaseFare = computed(() => CAR_TYPE_BASE_FARE + Math.max(0, Number(form.baseAddOn || 0)));
 
 const preview = reactive({ distanceKm: 5, durationMin: 15, result: null, loading: false, error: '' });
 
@@ -37,7 +41,7 @@ const isEditing = computed(() => !!form.category);
 
 function emptyForm(ruleType = 'time_based') {
   const isTime = ruleType === 'time_based';
-  return { category:'', ruleType, scheduleKey:'', label:'', startTime: isTime ? '06:00' : '', endTime: isTime ? '14:00' : '', baseFare:130, perKm:40, perMinute:3, minimumFare:130, commissionPercent:15, currency:'ETB', isActive: !isTime ? false : true, sortOrder:0 };
+  return { category:'', ruleType, scheduleKey:'', label:'', startTime: isTime ? '06:00' : '', endTime: isTime ? '14:00' : '', baseAddOn:0, baseFare:130, perKm:40, perMinute:3, commissionPercent:15, currency:'ETB', isActive: !isTime ? false : true, sortOrder:0 };
 }
 
 function resetForm(ruleType = 'time_based') { Object.assign(form, emptyForm(ruleType)); }
@@ -53,10 +57,10 @@ function editSchedule(s) {
     label: s.label || '',
     startTime: s.startTime || '',
     endTime: s.endTime || '',
+    baseAddOn: ruleType === 'car_type' ? Math.max(0, Number(s.baseFare ?? 0) - CAR_TYPE_BASE_FARE) : 0,
     baseFare: Number(s.baseFare ?? 0),
     perKm: Number(s.perKm ?? 0),
     perMinute: Number(s.perMinute ?? 0),
-    minimumFare: Number(s.minimumFare ?? 0),
     commissionPercent: Number(s.commissionPercent ?? 0),
     currency: s.currency || 'ETB',
     isActive: !!s.isActive,
@@ -150,13 +154,14 @@ async function load() {
 
 function validatePayload() {
   if (!form.label.trim()) return 'Label is required.';
-  if (Number(form.baseFare) < 0 || Number(form.perKm) < 0 || Number(form.perMinute) < 0) return 'Fare values must be 0 or greater.';
-  if (Number(form.commissionPercent) < 0 || Number(form.commissionPercent) > 100) return 'Commission must be between 0 and 100.';
+  if (Number(form.perKm) < 0 || Number(form.perMinute) < 0) return 'Fare values must be 0 or greater.';
   if (form.ruleType === 'time_based') {
+    if (Number(form.baseFare) < 0) return 'Base fare must be 0 or greater.';
     if (!form.startTime || !form.endTime) return 'Start and end time are required for time-based rules.';
   } else {
-    // car type: no time window
+    if (Number(form.baseAddOn || 0) < 0) return 'Base add-on must be 0 or greater.';
   }
+  if (Number(form.commissionPercent) < 0 || Number(form.commissionPercent) > 100) return 'Commission must be between 0 and 100.';
   return '';
 }
 
@@ -165,15 +170,16 @@ async function save() {
   if (err) { toastStore.push({ title: 'Fare schedules', description: err, variant: 'error' }); return; }
   savingId.value = form.category || 'new';
   const isTime = form.ruleType === 'time_based';
+  const effectiveBase = isTime ? Number(form.baseFare) : effectiveCarBaseFare.value;
   const payload = {
-    scheduleKey: form.scheduleKey || undefined,
+    scheduleKey: isTime ? (form.scheduleKey || undefined) : undefined,
     label: form.label,
     startTime: isTime ? (form.startTime || null) : null,
     endTime: isTime ? (form.endTime || null) : null,
-    baseFare: Number(form.baseFare),
+    baseFare: effectiveBase,
     perKm: Number(form.perKm),
     perMinute: Number(form.perMinute),
-    minimumFare: Number(form.minimumFare || form.baseFare),
+    minimumFare: effectiveBase,
     commissionPercent: Number(form.commissionPercent),
     currency: form.currency || 'ETB',
     isActive: !!form.isActive,
@@ -341,7 +347,7 @@ onMounted(async () => { await load(); await refreshNow(); });
               <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Label</label>
               <input v-model="form.label" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" :placeholder="form.ruleType === 'time_based' ? 'Normal Time / Afternoon Time' : 'Yeha-Normal (Car Type)'" />
             </div>
-            <div>
+            <div v-if="form.ruleType === 'time_based'">
               <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Schedule key (optional)</label>
               <input v-model="form.scheduleKey" type="text" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" placeholder="normal / afternoon" />
             </div>
@@ -364,7 +370,18 @@ onMounted(async () => { await load(); await refreshNow(); });
               Car type rules have no time window. They will be used when car-type pricing is integrated later.
             </div>
 
-            <div>
+            <template v-if="form.ruleType === 'car_type'">
+              <div>
+                <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Fixed base ({{ form.currency }})</label>
+                <div class="mt-1 rounded-lg border border-neutral-200 bg-neutral-100 px-3 py-2 text-sm font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300">{{ CAR_TYPE_BASE_FARE }} {{ form.currency }}</div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Add on to base ({{ form.currency }})</label>
+                <input v-model.number="form.baseAddOn" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900 focus:border-emerald-500 focus:outline-none dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200" placeholder="20" />
+                <p class="mt-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">{{ CAR_TYPE_BASE_FARE }} + {{ Number(form.baseAddOn || 0) }} = {{ effectiveCarBaseFare }} {{ form.currency }} base fare</p>
+              </div>
+            </template>
+            <div v-else>
               <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Base fare ({{ form.currency }})</label>
               <input v-model.number="form.baseFare" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
             </div>
@@ -375,10 +392,6 @@ onMounted(async () => { await load(); await refreshNow(); });
             <div>
               <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Per minute ({{ form.currency }})</label>
               <input v-model.number="form.perMinute" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
-            </div>
-            <div>
-              <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Minimum fare ({{ form.currency }})</label>
-              <input v-model.number="form.minimumFare" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
             </div>
             <div>
               <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">Commission (%)</label>
