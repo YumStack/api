@@ -73,6 +73,7 @@ async function loadSecurityData() {
     settingsService.listRoles(),
   ]);
   roles.value = roleList;
+  resetPermissionDraft();
   const selectable = roles.value.filter((r) => r.key !== 'super_admin');
   if (!selectable.some((r) => r.key === selectedRoleKey.value)) {
     selectedRoleKey.value = selectable[0]?.key || '';
@@ -215,18 +216,118 @@ async function confirmDeleteRole() {
   }
 }
 
-async function togglePerm(module, action) {
-  if (!selectedRoleKey.value) return;
+const selectedRole = computed(() => roles.value.find((r) => r.key === selectedRoleKey.value) || null);
+const permissionDraft = ref({});
+const savingPermissions = ref(false);
+
+function normalizeDraft(permissions) {
+  const clean = {};
+  for (const mod of rbacModules) {
+    const allowed = Array.isArray(permissions?.[mod]) ? permissions[mod] : [];
+    clean[mod] = rbacActions.filter((act) => allowed.includes(act));
+  }
+  // Preserve any custom module keys coming from the API.
+  for (const [mod, acts] of Object.entries(permissions || {})) {
+    if (!rbacModules.includes(mod) && Array.isArray(acts)) {
+      clean[mod] = [...new Set(acts.filter((a) => typeof a === 'string'))];
+    }
+  }
+  return clean;
+}
+
+function resetPermissionDraft() {
+  permissionDraft.value = normalizeDraft(selectedRole.value?.permissions || {});
+}
+
+const hasUnsavedPermissions = computed(() => {
+  const saved = normalizeDraft(selectedRole.value?.permissions || {});
+  const draft = permissionDraft.value;
+  const keys = new Set([...Object.keys(saved), ...Object.keys(draft)]);
+  for (const key of keys) {
+    const a = saved[key] || [];
+    const b = draft[key] || [];
+    if (a.length !== b.length || a.some((v) => !b.includes(v))) return true;
+  }
+  return false;
+});
+
+const enabledPermissionCount = computed(() =>
+  Object.values(permissionDraft.value).reduce((sum, acts) => sum + acts.length, 0)
+);
+const maxPermissionCount = rbacModules.length * rbacActions.length;
+
+function isAllowed(module, action) {
+  return (permissionDraft.value[module] || []).includes(action);
+}
+
+function setPermission(module, action, allowed) {
+  if (selectedRoleKey.value === 'super_admin') return;
+  const current = permissionDraft.value[module] || [];
+  permissionDraft.value = {
+    ...permissionDraft.value,
+    [module]: allowed
+      ? [...new Set([...current, action])]
+      : current.filter((a) => a !== action),
+  };
+}
+
+function setModulePermissions(module, allowed) {
+  if (selectedRoleKey.value === 'super_admin') return;
+  permissionDraft.value = {
+    ...permissionDraft.value,
+    [module]: allowed ? [...rbacActions] : [],
+  };
+}
+
+function setAllPermissions(allowed) {
+  if (selectedRoleKey.value === 'super_admin') return;
+  const next = {};
+  for (const mod of rbacModules) next[mod] = allowed ? [...rbacActions] : [];
+  permissionDraft.value = next;
+}
+
+async function savePermissions() {
+  if (!selectedRoleKey.value || selectedRoleKey.value === 'super_admin') return;
+  if (!hasUnsavedPermissions.value) {
+    toastStore.push({ title: 'Permissions', description: 'No changes to save.', variant: 'info' });
+    return;
+  }
+  savingPermissions.value = true;
   try {
-    const updated = await settingsService.togglePermission(selectedRoleKey.value, module, action);
+    const payload = {};
+    for (const [mod, acts] of Object.entries(permissionDraft.value)) {
+      if (acts.length) payload[mod] = acts;
+    }
+    const updated = await settingsService.updateRole(selectedRoleKey.value, { permissions: payload });
     const idx = roles.value.findIndex((r) => r.key === updated.key);
     if (idx !== -1) roles.value[idx] = updated;
+    resetPermissionDraft();
     await authStore.syncRoles();
-    toastStore.push({ title: updated.name, description: `${module} · ${action}`, variant: 'info' });
+    toastStore.push({ title: 'Permissions saved', description: `${updated.name || selectedRoleKey.value} features updated.`, variant: 'success' });
   } catch (e) {
-    toastStore.push({ title: 'Roles', description: e?.response?.data?.message || e?.message || 'Could not update permission.', variant: 'error' });
+    toastStore.push({ title: 'Permissions', description: e?.response?.data?.message || e?.message || 'Could not save permissions.', variant: 'error' });
+  } finally {
+    savingPermissions.value = false;
   }
 }
+
+let revertSelection = false;
+watch(selectedRoleKey, (next, prev) => {
+  if (revertSelection) {
+    revertSelection = false;
+    return;
+  }
+  if (prev && hasUnsavedPermissions.value && next !== prev) {
+    const discard = window.confirm('You have unsaved permission changes for this role. Discard them?');
+    if (!discard) {
+      revertSelection = true;
+      selectedRoleKey.value = prev;
+      return;
+    }
+  }
+  resetPermissionDraft();
+});
+
 
 onMounted(async () => {
   await loadSecurityData();
@@ -430,14 +531,69 @@ watch(() => tenantStore.activeCompanyId, () => {
       <div class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
         <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
           <div>
-            <h3 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Role Features / Permissions</h3>
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="font-display text-sm font-bold text-neutral-950 dark:text-white">Role Features / Permissions</h3>
+              <span
+                v-if="selectedRoleKey !== 'super_admin'"
+                class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                :class="hasUnsavedPermissions
+                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'"
+              >
+                {{ hasUnsavedPermissions ? 'Unsaved changes' : 'Saved' }}
+              </span>
+              <span v-else class="rounded-full bg-neutral-200 px-2 py-0.5 text-[10px] font-bold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">Locked</span>
+            </div>
             <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-              {{ selectedRoleKey === 'super_admin' ? 'Super Admin has full access and is locked.' : 'Toggle features for the selected role. Changes save automatically.' }}
+              {{ selectedRoleKey === 'super_admin'
+                ? 'Super Admin has full access and is locked.'
+                : 'Toggle features for the selected role, then click Save Permissions to apply.' }}
             </p>
           </div>
-          <select v-model="selectedRoleKey" class="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs font-bold text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white">
-            <option v-for="r in roles" :key="r.key" :value="r.key">{{ r.name }}</option>
-          </select>
+          <div class="flex flex-wrap items-center gap-2">
+            <select v-model="selectedRoleKey" class="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs font-bold text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white">
+              <option v-for="r in roles" :key="r.key" :value="r.key">{{ r.name }}</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Permission toolbar -->
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 dark:border-neutral-800 dark:bg-neutral-950">
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              :disabled="selectedRoleKey === 'super_admin' || savingPermissions"
+              @click="setAllPermissions(true)"
+              class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
+            >Select all</button>
+            <button
+              type="button"
+              :disabled="selectedRoleKey === 'super_admin' || savingPermissions"
+              @click="setAllPermissions(false)"
+              class="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[11px] font-bold text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            >Clear all</button>
+            <span class="text-[11px] text-neutral-500 dark:text-neutral-400">
+              <span class="font-semibold text-neutral-800 dark:text-neutral-200">{{ enabledPermissionCount }}</span> / {{ maxPermissionCount }} enabled
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              v-if="hasUnsavedPermissions && selectedRoleKey !== 'super_admin'"
+              type="button"
+              :disabled="savingPermissions"
+              @click="resetPermissionDraft"
+              class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-900 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:text-white dark:hover:bg-neutral-800"
+            >Discard</button>
+            <button
+              type="button"
+              :disabled="selectedRoleKey === 'super_admin' || savingPermissions || !hasUnsavedPermissions"
+              @click="savePermissions"
+              class="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-4 py-2 text-xs font-bold text-amber-300 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-amber-400 dark:text-neutral-950 dark:hover:bg-amber-300"
+            >
+              <span v-if="savingPermissions" class="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent"></span>
+              {{ savingPermissions ? 'Saving...' : 'Save Permissions' }}
+            </button>
+          </div>
         </div>
 
         <div class="overflow-x-auto overscroll-x-contain">
@@ -449,20 +605,52 @@ watch(() => tenantStore.activeCompanyId, () => {
               </tr>
             </thead>
             <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
-              <tr v-for="mod in rbacModules" :key="mod">
-                <td class="py-2.5 pr-4 font-semibold capitalize text-neutral-950 dark:text-white">{{ mod.replace(/_/g, ' ') }}</td>
+              <tr v-for="mod in rbacModules" :key="mod" class="hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20">
+                <td class="py-2.5 pr-4">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-semibold capitalize text-neutral-950 dark:text-white">{{ mod.replace(/_/g, ' ') }}</span>
+                    <span v-if="selectedRoleKey !== 'super_admin'" class="inline-flex gap-1">
+                      <button type="button" :disabled="savingPermissions" @click="setModulePermissions(mod, true)" class="text-[10px] font-bold text-emerald-700 hover:underline disabled:opacity-50 dark:text-emerald-400">All</button>
+                      <span class="text-neutral-300 dark:text-neutral-700">/</span>
+                      <button type="button" :disabled="savingPermissions" @click="setModulePermissions(mod, false)" class="text-[10px] font-bold text-neutral-500 hover:underline disabled:opacity-50">None</button>
+                    </span>
+                  </div>
+                </td>
                 <td v-for="act in rbacActions" :key="act" class="px-2 py-2.5 text-center">
                   <input
                     type="checkbox"
-                    :disabled="selectedRoleKey === 'super_admin'"
-                    :checked="Boolean(roles.find((r) => r.key === selectedRoleKey)?.permissions?.[mod]?.includes(act))"
-                    @change="togglePerm(mod, act)"
-                    class="rounded border-neutral-400 text-amber-600 focus:ring-amber-500"
+                    :disabled="selectedRoleKey === 'super_admin' || savingPermissions"
+                    :checked="isAllowed(mod, act)"
+                    @change="setPermission(mod, act, $event.target.checked)"
+                    class="h-4 w-4 cursor-pointer rounded border-neutral-400 accent-emerald-600 focus:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
                   />
                 </td>
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 pt-4 dark:border-neutral-800">
+          <span class="text-[11px] text-neutral-500 dark:text-neutral-400">
+            {{ hasUnsavedPermissions ? 'You have unsaved changes. Click Save Permissions to apply.' : 'All permissions are up to date.' }}
+          </span>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-if="hasUnsavedPermissions && selectedRoleKey !== 'super_admin'"
+              type="button"
+              :disabled="savingPermissions"
+              @click="resetPermissionDraft"
+              class="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-900 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:text-white dark:hover:bg-neutral-800"
+            >Discard</button>
+            <button
+              type="button"
+              :disabled="selectedRoleKey === 'super_admin' || savingPermissions || !hasUnsavedPermissions"
+              @click="savePermissions"
+              class="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-bold text-amber-300 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-amber-400 dark:text-neutral-950 dark:hover:bg-amber-300"
+            >
+              {{ savingPermissions ? 'Saving...' : 'Save Permissions' }}
+            </button>
+          </div>
         </div>
       </div>
     </div>
