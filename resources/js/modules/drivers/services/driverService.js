@@ -61,14 +61,22 @@ export const driverService = {
     return structuredClone(created);
   },
 
-  async updateVerification(id, verificationStatus) {
+  async updateVerification(id, payload) {
+    const body = payload && typeof payload === 'object'
+      ? payload
+      : { verificationStatus: payload };
     if (appEnv.apiMode === 'laravel') {
-      const { data } = await httpClient.patch(`/drivers/${id}/verification`, { verificationStatus });
+      const { data } = await httpClient.patch(`/drivers/${id}/verification`, body);
       return data;
     }
     const idx = driversState.findIndex((d) => d.id === id);
     if (idx === -1) throw { status: 404, message: 'Driver not found' };
+    const verificationStatus = body.verificationStatus;
     driversState[idx].verificationStatus = verificationStatus;
+    if (body.approvedCarType) driversState[idx].approvedCarType = body.approvedCarType;
+    if (body.approvedRideCategory) driversState[idx].approvedRideCategory = body.approvedRideCategory;
+    if (body.rejectionReason) driversState[idx].rejectionReason = body.rejectionReason;
+    if (body.verificationNote) driversState[idx].verificationNote = body.verificationNote;
     if (verificationStatus === 'suspended' || verificationStatus === 'rejected') {
       driversState[idx].availability = 'offline';
     }

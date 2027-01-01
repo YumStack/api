@@ -234,14 +234,17 @@ class DriverController extends Controller
             $serviceLabel = in_array('ride', $serviceTypes, true)
                 ? ($category ? "Ride ({$category})" : 'Ride')
                 : (in_array('delivery', $serviceTypes, true) ? 'Delivery' : 'Driver');
-            $message = "Hello {$name}, your Yeha Ride registration is approved for {$serviceLabel}. You can go online manually when ready.";
+            $carType = trim((string) ($driver->approved_car_type ?? ''));
+            $carTypeLabel = $carType !== '' ? " ({$carType})" : '';
+            $message = "Hello {$name}, your Yeha Ride registration is approved for {$serviceLabel}{$carTypeLabel}. You can go online manually when ready.";
             app(SmsEthiopiaService::class)->send((string) $driver->phone, $message);
             $this->storeDriverNotification($driver, 'Registration approved', $message, 'system', 'success');
             return;
         }
 
         if ($status === 'rejected') {
-            $message = "Hello {$name}, your Yeha Ride registration was not approved." . ($note !== '' ? " Reason: {$note}" : '');
+            $reason = trim((string) ($driver->rejection_reason ?? $note));
+            $message = "Hello {$name}, your Yeha Ride registration was not approved." . ($reason !== '' ? " Reason: {$reason}" : '');
             app(SmsEthiopiaService::class)->send((string) $driver->phone, $message);
             $this->storeDriverNotification($driver, 'Registration rejected', $message, 'system', 'warning');
             return;
@@ -475,7 +478,9 @@ class DriverController extends Controller
         $data = $request->validate([
             'verificationStatus' => ['required', 'in:approved,pending,rejected,suspended'],
             'approvedRideCategory' => ['nullable', 'string', 'in:economy,comfort,electric,xl'],
+            'approvedCarType' => ['nullable', 'string', 'max:100'],
             'reason' => ['nullable', 'string', 'max:1000'],
+            'rejectionReason' => ['nullable', 'string', 'max:1000'],
             'verificationNote' => ['nullable', 'string', 'max:1000'],
             'requestedDocumentCategories' => ['nullable', 'array'],
             'requestedDocumentCategories.*' => ['string', 'in:profileImage,nationalIdFrontImage,nationalIdBackImage,driverLicenseImage,driverLicenseBackImage,libreImage,insuranceImage,carImage'],
@@ -489,6 +494,7 @@ class DriverController extends Controller
         $isDeliveryOnly = ! $isRideDriver && in_array('delivery', $serviceTypes, true);
         $note = trim((string) ($data['verificationNote'] ?? $data['reason'] ?? ''));
         $requestedChanges = $data['requestedDocumentCategories'] ?? null;
+        $rejectionReason = trim((string) ($data['rejectionReason'] ?? ''));
 
         if ($nextStatus === 'approved') {
             if ($isRideDriver) {
@@ -506,6 +512,10 @@ class DriverController extends Controller
                     ], 422);
                 }
                 $driver->approved_ride_category = $category;
+                $carType = trim((string) ($data['approvedCarType'] ?? ''));
+                if ($carType !== '') {
+                    $driver->approved_car_type = $carType;
+                }
             } elseif ($isDeliveryOnly) {
                 // Delivery drivers do not get a ride category.
                 $driver->approved_ride_category = null;
@@ -523,6 +533,9 @@ class DriverController extends Controller
 
         $driver->verification_status = $nextStatus;
         $driver->verification_note = $note !== '' ? $note : null;
+        $driver->rejection_reason = $nextStatus === 'rejected'
+            ? ($rejectionReason !== '' ? $rejectionReason : ($note !== '' ? $note : null))
+            : null;
         $driver->requested_document_categories = $requestedChanges;
         if ($nextStatus === 'approved') {
             $driver->verified_at = now();

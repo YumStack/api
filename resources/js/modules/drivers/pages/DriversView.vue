@@ -8,6 +8,7 @@ import StatusLabel from '@/components/common/StatusLabel.vue';
 import LeafletMap from '@/components/maps/LeafletMap.vue';
 import { MEKELLE_LANDMARKS } from '@/services/mockDatabase';
 import { driverService } from '@/modules/drivers/services/driverService';
+import { fareService } from '@/modules/fare/services/fareService';
 import { useAuthStore } from '@/stores/auth';
 import { useTenantStore } from '@/stores/app';
 import { useToastStore } from '@/stores/toast';
@@ -28,7 +29,23 @@ const editing = ref(false);
 const editForm = ref({});
 const imagePreview = ref('');
 const previewTitle = ref('');
-const approvalCategory = ref('economy');
+const approvalCategory = ref('yeha_normal');
+const carTypes = ref([]);
+const loadingCarTypes = ref(false);
+
+// Fare & Commission Rules car-type payment schedules. Approval attaches the
+// label shown here and mirrors it into the existing ride category for clients
+// that still expect economy/comfort/electric.
+const FARE_CAR_TYPE_TO_RIDE_CATEGORY = {
+  yeha_normal: 'economy',
+  yeha_standard: 'comfort',
+  yeha_comfort: 'comfort',
+};
+const FALLBACK_CAR_TYPES = [
+  { value: 'economy', label: 'Yeha Economy', rideCategory: 'economy' },
+  { value: 'comfort', label: 'Yeha Comfort', rideCategory: 'comfort' },
+  { value: 'electric', label: 'Yeha Electric', rideCategory: 'electric' },
+];
 const rejectionReason = ref('');
 const correctionNote = ref('');
 const requestedDocs = ref([]);
@@ -431,16 +448,47 @@ function driverServiceTypes(driver) {
 function isRideDriver(driver) { return driverServiceTypes(driver).includes('ride'); }
 function isDeliveryOnly(driver) { const t = driverServiceTypes(driver); return t.includes('delivery') && !t.includes('ride'); }
 
+const carTypeOptions = computed(() => {
+  const loaded = carTypes.value.map((s) => ({
+    value: s.category,
+    label: s.label || s.category,
+    rideCategory: FARE_CAR_TYPE_TO_RIDE_CATEGORY[s.category] || 'economy',
+  }));
+  const seen = new Set(loaded.map((o) => o.value));
+  return [...loaded, ...FALLBACK_CAR_TYPES.filter((o) => !seen.has(o.value))];
+});
+
+async function loadCarTypes() {
+  loadingCarTypes.value = true;
+  try {
+    const list = await fareService.listAdmin();
+    carTypes.value = (Array.isArray(list) ? list : [])
+      .filter((s) => !s.startTime && !s.endTime)
+      .map((s) => ({ category: s.category, label: s.label || s.category }))
+      .filter((s) => s.category);
+  } catch (_) {
+    carTypes.value = [];
+  } finally {
+    loadingCarTypes.value = false;
+  }
+}
+
+function selectedCarTypeOption() {
+  return carTypeOptions.value.find((o) => o.value === approvalCategory.value) || null;
+}
+
 async function handleVerification(drv, status) {
   try {
     const payload = { verificationStatus: status };
     if (status === 'approved') {
       if (isRideDriver(drv)) {
-        if (!approvalCategory.value || !['economy', 'comfort', 'electric'].includes(approvalCategory.value)) {
-          toastStore.push({ title: 'Ride type required', description: 'Select Yeha Economy, Yeha Comfort, or Yeha Electric.', variant: 'warning' });
+        const option = selectedCarTypeOption();
+        if (!option) {
+          toastStore.push({ title: 'Car type required', description: 'Select a car type from Fare & Commission Rules.', variant: 'warning' });
           return;
         }
-        payload.approvedRideCategory = approvalCategory.value;
+        payload.approvedCarType = option.label;
+        payload.approvedRideCategory = option.rideCategory || approvalCategory.value;
       }
     }
     if (status === 'rejected') {
@@ -449,6 +497,7 @@ async function handleVerification(drv, status) {
         return;
       }
       payload.reason = rejectionReason.value.trim();
+      payload.rejectionReason = rejectionReason.value.trim();
     }
     if (status === 'pending') {
       payload.verificationNote = correctionNote.value.trim();
@@ -478,7 +527,10 @@ async function handleVerification(drv, status) {
 
 function startEdit(driver) {
   editing.value = true;
-  approvalCategory.value = driver.approvedRideCategory || 'economy';
+  approvalCategory.value = carTypes.value.find((s) => (s.label || s.category) === driver.approvedCarType)?.category
+    || driver.approvedRideCategory
+    || carTypes.value[0]?.category
+    || 'yeha_normal';
   rejectionReason.value = '';
   correctionNote.value = driver.verificationNote || '';
   requestedDocs.value = Array.isArray(driver.requestedDocumentCategories) ? [...driver.requestedDocumentCategories] : [];
@@ -539,6 +591,7 @@ async function confirmDeleteDriver() {
 
 onMounted(async () => {
   loadCache();
+  await loadCarTypes();
   await loadDrivers();
   startPolling();
   startRealtime();
@@ -728,11 +781,12 @@ onBeforeUnmount(() => {
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Vehicle type</div><div class="mt-1 font-semibold">{{ selectedDriver.vehicleType || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">License No.</div><div class="mt-1 font-semibold">{{ selectedDriver.drivingLicenseNumber || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Service Types</div><div class="mt-1 font-semibold">{{ (selectedDriver.serviceTypes || []).join(', ') || '-' }}</div></div>
-          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Approved ride type</div><div class="mt-1 font-semibold">{{ selectedDriver.approvedRideCategory ? selectedDriver.approvedRideCategory.toUpperCase() : (isDeliveryOnly(selectedDriver) ? 'DELIVERY (motorcycle)' : '-') }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Car type / ride type</div><div class="mt-1 font-semibold">{{ selectedDriver.approvedCarType || (selectedDriver.approvedRideCategory ? selectedDriver.approvedRideCategory.toUpperCase() : (isDeliveryOnly(selectedDriver) ? 'DELIVERY (motorcycle)' : '-')) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Trips</div><div class="mt-1 font-bold tabular-nums">{{ Number(selectedDriver.totalTrips || 0) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Total Distance (km)</div><div class="mt-1 font-bold tabular-nums">{{ Number(selectedDriver.totalDistanceKm || 0).toFixed(2) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Driver Earnings</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(Number(selectedDriver.driverEarnings || 0), tenantStore.branding.currency) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">{{ t('drivers.wallet') }}</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(Number(selectedDriver.walletBalance || 0), tenantStore.branding.currency) }}</div></div>
+          <div v-if="selectedDriver.rejectionReason" class="col-span-2 rounded-lg bg-red-50 p-3 text-red-900 dark:bg-red-950/30 dark:text-red-200"><div class="text-xs font-semibold">Rejection reason</div><div class="mt-1">{{ selectedDriver.rejectionReason }}</div></div>
           <div v-if="selectedDriver.verificationNote" class="col-span-2 rounded-lg bg-amber-50 p-3 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><div class="text-xs font-semibold">Admin note / requested correction</div><div class="mt-1">{{ selectedDriver.verificationNote }}</div></div>
         </div>
 
@@ -744,7 +798,9 @@ onBeforeUnmount(() => {
               {key:'nationalIdFrontImage', label:'National ID front'},
               {key:'nationalIdBackImage', label:'National ID back'},
               {key:'driverLicenseImage', label:'Driving license'},
+              {key:'driverLicenseBackImage', label:'Driving license back'},
               {key:'libreImage', label:'Vehicle registration document'},
+              {key:'insuranceImage', label:'Insurance photo'},
               {key:'carImage', label:'Vehicle photo'},
             ]" :key="doc.key">
               <button v-if="selectedDriver[doc.key]" type="button" @click="openPreview(selectedDriver[doc.key], doc.label)" class="block rounded-lg border border-neutral-200 p-2 text-xs text-left dark:border-neutral-800">
@@ -783,13 +839,14 @@ onBeforeUnmount(() => {
         <div v-if="authStore.can('drivers', 'approve')" class="space-y-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h4 class="font-bold text-neutral-950 dark:text-white">Approval decision</h4>
           <div v-if="isRideDriver(selectedDriver)" class="space-y-1">
-            <label class="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">Ride type (required for ride approval)</label>
+            <label class="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">Car type (required for ride approval)</label>
             <select v-model="approvalCategory" class="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950">
-              <option value="economy">Yeha Economy</option>
-              <option value="comfort">Yeha Comfort</option>
-              <option value="electric">Yeha Electric</option>
+              <option v-for="opt in carTypeOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
-            <p class="text-[11px] text-neutral-500 dark:text-neutral-400">Shown only for ride service requests.</p>
+            <p class="text-[11px] text-neutral-500 dark:text-neutral-400">
+              Loaded from Fare &amp; Commission Rules car-type payment schedules
+              <span v-if="loadingCarTypes">· loading…</span>.
+            </p>
           </div>
           <div v-else-if="isDeliveryOnly(selectedDriver)" class="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
             Delivery driver: motorcycle service type. No ride category selection required.
