@@ -1,4 +1,5 @@
-﻿name: Deploy Yeha Ride to cPanel
+
+name: Deploy Yeha Transport to VPS
 
 on:
   push:
@@ -12,36 +13,36 @@ concurrency:
 
 jobs:
   deploy:
-    name: Deploy to Production
+    name: Deploy to Production VPS
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       - name: Deploy through SSH
         env:
-          CPANEL_HOST: ${{ secrets.CPANEL_HOST }}
-          CPANEL_USER: ${{ secrets.CPANEL_USER }}
-          CPANEL_PORT: ${{ secrets.CPANEL_PORT }}
-          CPANEL_SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
-          CPANEL_KNOWN_HOSTS: ${{ secrets.CPANEL_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
 
         run: |
-          set -e
+          set -Eeuo pipefail
 
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
 
-          printf '%s\n' "$CPANEL_SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
 
-          printf '%s\n' "$CPANEL_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
           ssh \
             -i ~/.ssh/deploy_key \
-            -p "$CPANEL_PORT" \
+            -p "$VPS_PORT" \
             -o IdentitiesOnly=yes \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
-            "$CPANEL_USER@$CPANEL_HOST" \
-            'bash /home/pxo33amcigrf/deploy-yeha.sh'
+            "$VPS_USER@$VPS_HOST" \
+            'bash /home/yehatransport-api/deploy-yeha-vps.sh'
