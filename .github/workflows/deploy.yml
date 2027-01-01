@@ -18,6 +18,12 @@ jobs:
     timeout-minutes: 30
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify committed Vite build assets
+        run: php scripts/verify-build-assets.php
+
       - name: Deploy through SSH
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}

@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useTenantStore } from '@/stores/app';
 import { useToastStore } from '@/stores/toast';
 import { formatDateTime } from '@/utils/formatters';
+import { safeSet } from '@/utils/safeStorage';
 
 const { t } = useI18n();
 const authStore = useAuthStore();
@@ -86,7 +87,7 @@ async function saveSmsConfig() {
     ...(tenantStore.activeTenant?.modules || {}),
     smsGateway: payload,
   });
-  localStorage.setItem(smsStorageKey(), JSON.stringify({ apiKey: smsForm.value.apiKey || '' }));
+  safeSet('localStorage', smsStorageKey(), JSON.stringify({ apiKey: smsForm.value.apiKey || '' }));
   settingsService.recordAudit({
     companyId: tenantStore.activeCompanyId,
     actorName: authStore.user?.name || 'Admin',

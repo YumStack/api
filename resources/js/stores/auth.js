@@ -5,9 +5,13 @@ import { settingsService } from '@/modules/settings/services/settingsService';
 import { registerHttpContext } from '@/services/api';
 import { realtimeService } from '@/services/realtime';
 import { useTenantStore } from '@/stores/app';
-
-const SESSION_KEY = 'yeha_auth_session';
-const REMEMBER_KEY = 'yeha_auth_remember';
+import { safeKeys, safeRemove, safeSet } from '@/utils/safeStorage';
+import {
+  SESSION_KEY,
+  REMEMBER_KEY,
+  findStoredSession,
+  isRemembered,
+} from '@/utils/session';
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null);
@@ -18,54 +22,35 @@ export const useAuthStore = defineStore('auth', () => {
   const rememberMe = ref(false);
 
   function sessionKeyForRole(role) {
-    return role ? `${SESSION_KEY}_${role}` : SESSION_KEY;
+    return typeof role === 'string' && role
+      ? `${SESSION_KEY}_${role}`
+      : SESSION_KEY;
   }
 
-  function readStoredSession(storage) {
-    const legacy = storage.getItem(SESSION_KEY);
-    if (legacy) {
-      try {
-        const parsed = JSON.parse(legacy);
-        if (parsed?.user && parsed?.token) return { user: parsed.user, token: parsed.token, roleKey: null };
-      } catch {
-        storage.removeItem(SESSION_KEY);
+  function clearStoredSession(storageName) {
+    for (const key of safeKeys(storageName)) {
+      if (key === SESSION_KEY || key.startsWith(`${SESSION_KEY}_`)) {
+        safeRemove(storageName, key);
       }
     }
-    for (const key of Object.keys(storage)) {
-      if (key.startsWith(SESSION_KEY + '_')) {
-        try {
-          const parsed = JSON.parse(storage.getItem(key) || '{}');
-          if (parsed?.user && parsed?.token) {
-            return { user: parsed.user, token: parsed.token, roleKey: key };
-          }
-        } catch {
-          // ignore
-        }
-      }
-    }
-    return null;
-  }
-
-  function clearStoredSession(storage) {
-    const keysToRemove = [];
-    for (const key of Object.keys(storage)) {
-      if (key === SESSION_KEY || key.startsWith(SESSION_KEY + '_')) keysToRemove.push(key);
-    }
-    keysToRemove.forEach((key) => storage.removeItem(key));
   }
 
   // Restore session. "Remember me" uses localStorage (this terminal only by browser profile);
   // otherwise sessionStorage keeps the session for the browser tab lifetime.
-  if (typeof window !== 'undefined') {
-    const remembered = window.localStorage.getItem(REMEMBER_KEY) === '1';
+  // Blocked/corrupt storage must never stop Vue from mounting.
+  try {
+    const remembered = isRemembered('localStorage');
     rememberMe.value = remembered;
-    const primary = readStoredSession(remembered ? window.localStorage : window.sessionStorage);
-    const fallback = primary ? null : readStoredSession(remembered ? window.sessionStorage : window.localStorage);
-    const restored = primary || fallback;
+    const primaryName = remembered ? 'localStorage' : 'sessionStorage';
+    const secondaryName = remembered ? 'sessionStorage' : 'localStorage';
+    const restored =
+      findStoredSession(primaryName) || findStoredSession(secondaryName);
     if (restored) {
       user.value = restored.user;
       token.value = restored.token;
     }
+  } catch (error) {
+    console.warn('Session restoration skipped due to browser storage error', error);
   }
 
   const isAuthenticated = computed(() => Boolean(user.value && token.value));
@@ -85,8 +70,8 @@ export const useAuthStore = defineStore('auth', () => {
     if (user.value.role === 'super_admin') return true;
     const roleDef = currentRoleDef.value;
     if (!roleDef) return false;
-    const perms = roleDef.permissions[module] || [];
-    return perms.includes(action);
+    const perms = roleDef.permissions?.[module] || [];
+    return Array.isArray(perms) && perms.includes(action);
   }
 
   async function syncRoles() {
@@ -94,23 +79,22 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function persistSession() {
-    if (typeof window === 'undefined') return;
     const key = sessionKeyForRole(user.value?.role);
-    const primary = rememberMe.value ? window.localStorage : window.sessionStorage;
-    const secondary = rememberMe.value ? window.sessionStorage : window.localStorage;
+    const primary = rememberMe.value ? 'localStorage' : 'sessionStorage';
+    const secondary = rememberMe.value ? 'sessionStorage' : 'localStorage';
 
     clearStoredSession(secondary);
     if (user.value?.role) {
-      primary.removeItem(SESSION_KEY);
-      secondary.removeItem(SESSION_KEY);
+      safeRemove(primary, SESSION_KEY);
+      safeRemove(secondary, SESSION_KEY);
     }
 
     if (user.value && token.value) {
-      primary.setItem(key, JSON.stringify({ user: user.value, token: token.value }));
-      window.localStorage.setItem(REMEMBER_KEY, rememberMe.value ? '1' : '0');
+      safeSet(primary, key, JSON.stringify({ user: user.value, token: token.value }));
+      safeSet('localStorage', REMEMBER_KEY, rememberMe.value ? '1' : '0');
     } else {
       clearStoredSession(primary);
-      window.localStorage.removeItem(REMEMBER_KEY);
+      safeRemove('localStorage', REMEMBER_KEY);
     }
   }
 
@@ -121,11 +105,15 @@ export const useAuthStore = defineStore('auth', () => {
     sessionExpiredMessage.value = false;
     persistSession();
 
-    const tenantStore = useTenantStore();
-    tenantStore.setActiveTenant(authUser.companyId);
-    void realtimeService.connect(authUser.companyId).catch((error) => {
-      console.warn('Realtime unavailable, continuing with polling', error);
-    });
+    try {
+      const tenantStore = useTenantStore();
+      tenantStore.setActiveTenant(authUser.companyId);
+      void realtimeService.connect(authUser.companyId).catch((error) => {
+        console.warn('Realtime unavailable, continuing with polling', error);
+      });
+    } catch (error) {
+      console.warn('Post-login initialization degraded', error);
+    }
   }
 
   async function login(payload) {
@@ -167,13 +155,15 @@ export const useAuthStore = defineStore('auth', () => {
       user.value = null;
       token.value = null;
       sessionExpiredMessage.value = expired;
-      if (typeof window !== 'undefined') {
-        clearStoredSession(window.localStorage);
-        clearStoredSession(window.sessionStorage);
-        window.localStorage.removeItem(REMEMBER_KEY);
-      }
+      clearStoredSession('localStorage');
+      clearStoredSession('sessionStorage');
+      safeRemove('localStorage', REMEMBER_KEY);
       rememberMe.value = false;
-      realtimeService.disconnect();
+      try {
+        realtimeService.disconnect();
+      } catch (error) {
+        console.warn('Realtime disconnect failed during logout', error);
+      }
     }
   }
 
@@ -192,11 +182,15 @@ export const useAuthStore = defineStore('auth', () => {
   });
 
   if (user.value) {
-    const tenantStore = useTenantStore();
-    tenantStore.setActiveTenant(user.value.companyId);
-    void realtimeService.connect(user.value.companyId).catch((error) => {
-      console.warn('Realtime unavailable, continuing with polling', error);
-    });
+    try {
+      const tenantStore = useTenantStore();
+      tenantStore.setActiveTenant(user.value.companyId);
+      void realtimeService.connect(user.value.companyId).catch((error) => {
+        console.warn('Realtime unavailable, continuing with polling', error);
+      });
+    } catch (error) {
+      console.warn('Restored session initialization degraded', error);
+    }
   }
 
   return {

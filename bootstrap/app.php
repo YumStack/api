@@ -14,6 +14,14 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
             'driver.token' => \App\Http\Middleware\EnsureDriverToken::class,
+            'staff.access' => \App\Http\Middleware\EnsureStaffAccess::class,
+        ]);
+        $middleware->web(append: [
+            \App\Http\Middleware\EnsureBuildAssetsAvailable::class,
+            \App\Http\Middleware\AddSecurityHeaders::class,
+        ]);
+        $middleware->api(append: [
+            \App\Http\Middleware\AddSecurityHeaders::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

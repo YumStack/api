@@ -115,7 +115,7 @@ class CompanyController extends Controller
         }
 
         $request->validate([
-            'logo' => ['required', 'file', 'image', 'max:2048'],
+            'logo' => ['required', 'file', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
         ]);
 
         $file = $request->file('logo');

@@ -38,6 +38,15 @@ SESSION_PATH=/
 SESSION_SECURE_COOKIE=true
 SESSION_SAME_SITE=lax
 
+# Staff authentication hardening (no plaintext super admin password in source)
+SANCTUM_TOKEN_EXPIRATION=10080
+SANCTUM_TOKEN_PREFIX=yeha_
+AUTH_LOGIN_MAX_ATTEMPTS=5
+AUTH_LOGIN_DECAY_SECONDS=60
+DRIVER_TOKEN_TTL_DAYS=30
+DEMO_ROLE_ENABLED=false
+# Run `php artisan yeha:superadmin-password` once to set the hashed super admin credential.
+
 BROADCAST_CONNECTION=log
 FILESYSTEM_DISK=public
 QUEUE_CONNECTION=database

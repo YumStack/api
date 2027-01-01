@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
+import { safeGet, safeSet } from '@/utils/safeStorage';
 
 export const useThemeStore = defineStore('theme', () => {
-  const saved = typeof window !== 'undefined' ? window.sessionStorage.getItem('yeha_theme') : null;
+  const saved = safeGet('sessionStorage', 'yeha_theme');
   const isDark = ref(saved === 'dark');
 
   function applyTheme() {
@@ -13,17 +14,13 @@ export const useThemeStore = defineStore('theme', () => {
 
   function toggleTheme() {
     isDark.value = !isDark.value;
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.setItem('yeha_theme', isDark.value ? 'dark' : 'light');
-    }
+    safeSet('sessionStorage', 'yeha_theme', isDark.value ? 'dark' : 'light');
     applyTheme();
   }
 
   function setDark(dark) {
     isDark.value = dark;
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.setItem('yeha_theme', dark ? 'dark' : 'light');
-    }
+    safeSet('sessionStorage', 'yeha_theme', dark ? 'dark' : 'light');
     applyTheme();
   }
 

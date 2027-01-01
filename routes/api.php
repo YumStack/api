@@ -24,10 +24,10 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function () {
     Route::get('public/settings', [SettingController::class, 'getPublicSettings']);
     Route::prefix('auth')->group(function () {
-        Route::post('login', [AuthController::class, 'login']);
-        Route::post('demo-role', [AuthController::class, 'demoRole']);
-        Route::post('forgot-password', [AuthController::class, 'forgotPassword']);
-        Route::post('otp/request', [AuthController::class, 'requestOtp']);
+        Route::post('login', [AuthController::class, 'login'])->middleware('throttle:30,1');
+        Route::post('demo-role', [AuthController::class, 'demoRole'])->middleware('throttle:10,1');
+        Route::post('forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:10,1');
+        Route::post('otp/request', [AuthController::class, 'requestOtp'])->middleware('throttle:10,1');
     });
 
     Route::prefix('public')->group(function () {
@@ -115,7 +115,7 @@ Route::prefix('v1')->group(function () {
     Route::get('places', [PlaceController::class, 'index']);
     Route::get('places/{place}', [PlaceController::class, 'show']);
 
-    Route::middleware('auth:sanctum')->group(function () {
+    Route::middleware(['auth:sanctum', 'staff.access'])->group(function () {
         Route::prefix('auth')->group(function () {
             Route::get('me', [AuthController::class, 'me']);
             Route::post('logout', [AuthController::class, 'logout']);

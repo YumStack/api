@@ -14,6 +14,9 @@ return [
 
     'app_name' => env('VITE_APP_NAME', env('APP_NAME', 'Yeha Ride')),
 
+    // Directory containing the Vite manifest and hashed assets served by @vite.
+    'build_dir' => public_path('build'),
+
     // API
     'api_base_url' => env('VITE_API_BASE_URL', '/api/v1'),
     'api_mode' => env('VITE_API_MODE', 'laravel'), // laravel | mock

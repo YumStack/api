@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -441,6 +442,9 @@ class PublicDriverAuthController extends Controller
     {
         $token = Str::random(64);
         $driver->api_token_hash = hash('sha256', $token);
+        if (Schema::hasColumn('drivers', 'api_token_expires_at')) {
+            $driver->api_token_expires_at = now()->addDays((int) config('auth.driver_token_ttl_days', 30));
+        }
         $driver->save();
 
         return $token;
@@ -454,13 +458,24 @@ class PublicDriverAuthController extends Controller
     {
         $token = $request->bearerToken();
         if ($token !== null && $token !== '') {
-            $driver = Driver::where('id', $driverId)->first();
-            if (! $driver || ! $driver->api_token_hash) return null;
+            $driver = Driver::where('id', $driverId)
+                ->where('api_token_hash', hash('sha256', $token))
+                ->first();
+            if (! $driver) {
+                return null;
+            }
+            if (Schema::hasColumn('drivers', 'api_token_expires_at')
+                && $driver->api_token_expires_at !== null
+                && $driver->api_token_expires_at->isPast()) {
+                return null;
+            }
 
-            return hash_equals($driver->api_token_hash, hash('sha256', $token)) ? $driver : null;
+            return $driver;
         }
 
-        return Driver::where('id', $driverId)->where('phone', $phone)->first();
+        $driver = Driver::where('id', $driverId)->first();
+
+        return $driver && ! $driver->api_token_hash && $driver->phone === $phone ? $driver : null;
     }
 
     private function otpKey(string $phone, string $purpose): string

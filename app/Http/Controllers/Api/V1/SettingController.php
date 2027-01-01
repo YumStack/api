@@ -436,8 +436,6 @@ class SettingController extends Controller
             ];
             if ($plainForDb !== null) {
                 $userPayload['password'] = $plainForDb; // hashed by model cast
-            } elseif (empty($account['password_hash']) && empty($saved['password_hash'])) {
-                $userPayload['password'] = \App\Http\Controllers\Api\V1\AuthController::SUPERADMIN_DEFAULT_PASSWORD;
             }
             $user->forceFill($userPayload)->save();
         }

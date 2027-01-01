@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class DriverAvailabilityController extends Controller
 {
@@ -359,6 +360,10 @@ class DriverAvailabilityController extends Controller
 
             if ($this->decisionSignature($driver) !== $before) {
                 $driver->availability_version = (int) $driver->availability_version + 1;
+            }
+            $driver->api_token_hash = null;
+            if (Schema::hasColumn('drivers', 'api_token_expires_at')) {
+                $driver->api_token_expires_at = null;
             }
             $driver->save();
 

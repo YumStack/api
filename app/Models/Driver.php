@@ -26,6 +26,7 @@ class Driver extends Model
         'email',
         'password',
         'api_token_hash',
+        'api_token_expires_at',
         'first_login_verified_at',
         'avatar_url',
         'emergency_contact_name',
@@ -72,6 +73,7 @@ class Driver extends Model
 
     protected $casts = [
         'first_login_verified_at' => 'datetime',
+        'api_token_expires_at' => 'datetime',
         'location' => 'array',
         'documents' => 'array',
         'document_metadata' => 'array',

@@ -3,89 +3,123 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\Company;
+use App\Models\Role;
 use App\Models\SystemSetting;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Str;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
     public const SUPERADMIN_DEFAULT_USERNAME = 'Yeha.superAdmin';
-    public const SUPERADMIN_DEFAULT_PASSWORD = 'yasu0909nuru';
     public const SUPERADMIN_DEFAULT_EMAIL = 'superadmin@yeha.local';
     public const SUPERADMIN_DEFAULT_NAME = 'Super Admin';
 
     public static function superAdminAccount(): array
     {
         $saved = SystemSetting::getValue('superadmin_account', []);
-        if (!is_array($saved)) $saved = [];
+        if (! is_array($saved)) {
+            $saved = [];
+        }
+        $hash = self::configuredPasswordHash();
 
         return [
             'name' => (string) ($saved['name'] ?? self::SUPERADMIN_DEFAULT_NAME),
             'username' => (string) ($saved['username'] ?? self::SUPERADMIN_DEFAULT_USERNAME),
             'email' => (string) ($saved['email'] ?? self::SUPERADMIN_DEFAULT_EMAIL),
-            'password_hash' => isset($saved['password_hash']) && is_string($saved['password_hash']) ? $saved['password_hash'] : null,
-            'has_custom_password' => !empty($saved['password_hash']),
-            'has_custom_username' => !empty($saved['username']) && $saved['username'] !== self::SUPERADMIN_DEFAULT_USERNAME,
+            'password_hash' => $hash,
+            'has_custom_password' => $hash !== null,
+            'has_custom_username' => ! empty($saved['username']) && $saved['username'] !== self::SUPERADMIN_DEFAULT_USERNAME,
         ];
+    }
+
+    /**
+     * Resolves the super admin password hash from saved settings, environment
+     * configuration, or the existing super admin user record. No plaintext
+     * fallback is kept in source control.
+     */
+    private static function configuredPasswordHash(): ?string
+    {
+        $saved = SystemSetting::getValue('superadmin_account', []);
+        if (is_array($saved) && isset($saved['password_hash']) && is_string($saved['password_hash']) && $saved['password_hash'] !== '') {
+            return $saved['password_hash'];
+        }
+
+        $envHash = env('SUPERADMIN_PASSWORD_HASH');
+        if (is_string($envHash) && $envHash !== '') {
+            return $envHash;
+        }
+
+        $userHash = User::query()->where('role', 'super_admin')->value('password');
+
+        return is_string($userHash) && $userHash !== '' ? $userHash : null;
     }
 
     public static function verifySuperAdminPassword(string $plain, array $account): bool
     {
-        if (!empty($account['password_hash'])) {
-            return Hash::check($plain, $account['password_hash']);
-        }
-        // Legacy default (no saved override yet).
-        return hash_equals(self::SUPERADMIN_DEFAULT_PASSWORD, $plain);
+        $hash = isset($account['password_hash']) && is_string($account['password_hash']) && $account['password_hash'] !== ''
+            ? $account['password_hash']
+            : self::configuredPasswordHash();
+
+        return $hash !== null && Hash::check($plain, $hash);
     }
 
     public function login(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'identifier' => ['required', 'string'],
-            'password' => ['required', 'string'],
+            'identifier' => ['required', 'string', 'max:255'],
+            'password' => ['required', 'string', 'max:255'],
             'rememberMe' => ['sometimes', 'boolean'],
-            'companySlug' => ['nullable', 'string'],
+            'companySlug' => ['nullable', 'string', 'max:100'],
         ]);
 
         $identifier = trim((string) $data['identifier']);
-        $compact = preg_replace('/\s+/', '', $identifier);
+        $compact = preg_replace('/\s+/', '', $identifier) ?? $identifier;
+        $throttleKey = 'login:'.sha1(strtolower($identifier).'|'.$request->ip());
+        $maxAttempts = (int) config('auth.login_max_attempts', 5);
+        $decaySeconds = (int) config('auth.login_decay_seconds', 60);
 
-        // Super admin login (credentials configurable from dashboard settings).
+        if (RateLimiter::tooManyAttempts($throttleKey, $maxAttempts)) {
+            $this->audit($request, 'auth.login_throttled', 'auth', 'Login throttled for identifier '.$identifier);
+
+            return response()->json([
+                'message' => 'too_many_attempts',
+                'retry_after' => RateLimiter::availableIn($throttleKey),
+            ], 429)->header('Retry-After', (string) RateLimiter::availableIn($throttleKey));
+        }
+
+        // Super admin login (credentials configurable from dashboard settings or CLI).
         $account = self::superAdminAccount();
         $superAdminUsername = $account['username'];
         $superAdminEmail = $account['email'];
         $isSuperAdminIdentifier = hash_equals($superAdminUsername, $identifier)
             || hash_equals(strtolower($superAdminEmail), strtolower($identifier))
             || hash_equals(strtolower(self::SUPERADMIN_DEFAULT_EMAIL), strtolower($identifier));
+
         if ($isSuperAdminIdentifier && self::verifySuperAdminPassword((string) $data['password'], $account)) {
             $user = User::query()->where('role', 'super_admin')->first();
-            $payload = [
+            if (! $user) {
+                return response()->json(['message' => 'superadmin_not_initialized'], 503);
+            }
+
+            $user->forceFill([
                 'name' => $account['name'],
                 'username' => $superAdminUsername,
                 'email' => $superAdminEmail,
-                'role' => 'super_admin',
                 'status' => 'active',
-            ];
-            if (! $user) {
-                $user = User::create(array_merge($payload, [
-                    'id' => 'usr_superadmin',
-                    'company_id' => Company::query()->value('id') ?? 'comp_yeha',
-                    'password' => (string) $data['password'],
-                ]));
-            } else {
-                $user->forceFill($payload)->save();
-                // Keep DB password in sync with the credential that was just validated.
-                $user->forceFill(['password' => (string) $data['password']])->save();
-            }
+                'last_login_at' => now(),
+            ])->save();
 
-            $user->forceFill(['last_login_at' => now()])->save();
-            $tokenName = sprintf('spa:%s:%s:%s', $user->role ?? 'user', $user->id, now()->format('YmdHis') . Str::lower(Str::random(6)));
-            $token = $user->createToken($tokenName, [$user->role ?? 'user'])->plainTextToken;
+            $token = $this->issueStaffToken($user);
+            RateLimiter::clear($throttleKey);
+            $this->audit($request, 'auth.login_succeeded', 'user:'.$user->id, 'Super admin signed in');
 
             return response()->json([
                 'token' => $token,
@@ -109,14 +143,10 @@ class AuthController extends Controller
 
         $user = $query->first();
 
-        if (! $user || ! Hash::check($data['password'], $user->password)) {
-            throw ValidationException::withMessages([
-                'identifier' => ['invalid_credentials'],
-            ])->status(401);
-        }
+        if (! $user || ! Hash::check($data['password'], $user->password) || ($user->role ?? '') === 'super_admin') {
+            RateLimiter::hit($throttleKey, $decaySeconds);
+            $this->audit($request, 'auth.login_failed', 'auth', 'Failed login for identifier '.$identifier);
 
-        if (($user->role ?? '') === 'super_admin') {
-            // Super admin must authenticate via fixed super admin credentials.
             throw ValidationException::withMessages([
                 'identifier' => ['invalid_credentials'],
             ])->status(401);
@@ -131,10 +161,9 @@ class AuthController extends Controller
         }
 
         $user->forceFill(['last_login_at' => now()])->save();
-
-        // Unique token per login session/user so different users/roles do not share tokens.
-        $tokenName = sprintf('spa:%s:%s:%s', $user->role ?? 'user', $user->id, now()->format('YmdHis') . Str::lower(Str::random(6)));
-        $token = $user->createToken($tokenName, [$user->role ?? 'user'])->plainTextToken;
+        $token = $this->issueStaffToken($user);
+        RateLimiter::clear($throttleKey);
+        $this->audit($request, 'auth.login_succeeded', 'user:'.$user->id, 'Staff signed in');
 
         return response()->json([
             'token' => $token,
@@ -144,13 +173,13 @@ class AuthController extends Controller
 
     public function demoRole(Request $request): JsonResponse
     {
-        $data = $request->validate([
-            'role' => ['required', 'string'],
-        ]);
-
-        if (($data['role'] ?? '') === 'super_admin') {
+        if (! config('auth.demo_role_enabled')) {
             return response()->json(['message' => 'demo_role_unavailable'], 404);
         }
+
+        $data = $request->validate([
+            'role' => ['required', 'string', 'max:100', Rule::exists('roles', 'key'), Rule::notIn(['super_admin'])],
+        ]);
 
         $user = User::where('role', $data['role'])->where('status', 'active')->first();
 
@@ -159,10 +188,8 @@ class AuthController extends Controller
         }
 
         $user->forceFill(['last_login_at' => now()])->save();
-
-        // Unique token per login session/user so different users/roles do not share tokens.
-        $tokenName = sprintf('spa:%s:%s:%s', $user->role ?? 'user', $user->id, now()->format('YmdHis') . Str::lower(Str::random(6)));
-        $token = $user->createToken($tokenName, [$user->role ?? 'user'])->plainTextToken;
+        $token = $this->issueStaffToken($user);
+        $this->audit($request, 'auth.demo_role_issued', 'user:'.$user->id, 'Demo role token issued for '.$data['role']);
 
         return response()->json([
             'token' => $token,
@@ -177,22 +204,50 @@ class AuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
-        $request->user()?->currentAccessToken()?->delete();
+        $user = $request->user();
+        $user?->currentAccessToken()?->delete();
+        $this->audit($request, 'auth.logout', $user ? 'user:'.$user->id : 'auth', 'Signed out');
 
         return response()->json(['message' => 'logged_out']);
     }
 
     public function forgotPassword(Request $request): JsonResponse
     {
-        $request->validate(['identifier' => ['required', 'string']]);
+        $request->validate(['identifier' => ['required', 'string', 'max:255']]);
 
         return response()->json(['message' => 'reset_link_sent']);
     }
 
     public function requestOtp(Request $request): JsonResponse
     {
-        $request->validate(['phone' => ['required', 'string']]);
+        $request->validate(['phone' => ['required', 'string', 'max:30']]);
 
         return response()->json(['message' => 'otp_sent']);
+    }
+
+    private function issueStaffToken(User $user): string
+    {
+        $tokenName = sprintf('spa:%s:%s:%s', $user->role ?? 'user', $user->id, now()->format('YmdHis').Str::lower(Str::random(6)));
+        $expiration = (int) config('sanctum.expiration', 10080);
+
+        return $user->createToken($tokenName, [$user->role ?? 'user'], now()->addMinutes($expiration))->plainTextToken;
+    }
+
+    private function audit(Request $request, string $action, string $resource, string $details): void
+    {
+        try {
+            AuditLog::create([
+                'id' => (string) Str::uuid(),
+                'company_id' => $request->user()?->company_id ?? 'comp_yeha',
+                'actor_name' => $request->user()?->name ?? 'Anonymous',
+                'actor_role' => $request->user()?->role ?? 'guest',
+                'action' => $action,
+                'resource' => $resource,
+                'details' => $details,
+                'ip_address' => $request->ip(),
+            ]);
+        } catch (\Throwable $e) {
+            // Authentication must not fail if the audit sink is unavailable.
+        }
     }
 }

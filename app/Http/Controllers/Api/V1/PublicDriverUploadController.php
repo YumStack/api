@@ -19,7 +19,7 @@ class PublicDriverUploadController extends Controller
     {
         $data = $request->validate([
             'category' => ['required', 'string', 'in:'.implode(',', array_keys(DriverDocumentStorageService::CATEGORIES))],
-            'file' => ['required', 'file', 'max:5120'],
+            'file' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
             // New session flow:
             'registration_id' => ['nullable', 'string', 'max:64'],
             'registration_token' => ['nullable', 'string', 'min:16', 'max:128'],

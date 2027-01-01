@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Models\Driver;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -27,6 +28,15 @@ class EnsureDriverToken
         $driver = Driver::where('api_token_hash', hash('sha256', $token))->first();
 
         if (! $driver) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Session expired. Please login again.',
+            ], 401);
+        }
+
+        if (Schema::hasColumn('drivers', 'api_token_expires_at')
+            && $driver->api_token_expires_at !== null
+            && $driver->api_token_expires_at->isPast()) {
             return response()->json([
                 'ok' => false,
                 'message' => 'Session expired. Please login again.',

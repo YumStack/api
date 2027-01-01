@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class UserSeeder extends Seeder
 {
@@ -23,7 +24,7 @@ class UserSeeder extends Seeder
                 'status' => 'active',
                 'last_login_at' => null,
                 'email_verified_at' => now(),
-                'password' => Hash::make('yasu0909nuru'),
+                'password' => Hash::make((string) env('SUPERADMIN_BOOTSTRAP_PASSWORD', Str::random(64))),
                 'created_at' => now(),
                 'updated_at' => now(),
             ]
