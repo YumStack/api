@@ -163,7 +163,9 @@ function toggleSort(col) {
             v-for="row in paginatedRows"
             :key="String(row[rowKey])"
             @click="emit('row-click', row)"
-            class="transition-colors hover:bg-neutral-50 dark:hover:bg-neutral-800/60 cursor-pointer"
+            @keydown.enter.prevent="emit('row-click', row)"
+            tabindex="0"
+            class="transition-colors hover:bg-neutral-50 dark:hover:bg-neutral-800/60 cursor-pointer focus:bg-neutral-50 dark:focus:bg-neutral-800/60 outline-none"
           >
             <td
               v-for="col in columns"

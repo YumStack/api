@@ -441,6 +441,12 @@ async function handleCreateDriver() {
   toastStore.push({ title: created.name, description: t('drivers.registerDriver'), variant: 'success' });
 }
 
+function openDriverDetails(driver) {
+  if (!driver || typeof driver !== 'object') return;
+  selectedDriver.value = driver;
+  editing.value = false;
+}
+
 function openPreview(url, title = 'Document') {
   if (!url) return;
   previewTitle.value = title;
@@ -621,7 +627,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="space-y-4">
-    <DataTable :columns="columns" :rows="filteredDrivers" :loading="loading" @row-click="(d) => (selectedDriver = d)">
+    <DataTable :columns="columns" :rows="filteredDrivers" :loading="loading" @row-click="openDriverDetails">
       <template #toolbar>
         <div class="flex flex-wrap items-center gap-2">
           <div class="flex flex-wrap items-center gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800">
@@ -778,7 +784,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="inline-flex items-center rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
-          @click.stop="selectedDriver = row; editing = false"
+          @click.stop="openDriverDetails(row)"
         >
           View
         </button>
