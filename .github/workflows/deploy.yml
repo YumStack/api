@@ -83,6 +83,15 @@ jobs:
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             "$VPS_USER@$VPS_HOST" \
-            'bash /home/yehatransport-api/deploy-yeha-vps.sh'
+            '
+              set -e
+              mkdir -p /tmp/yeha-env-backups
+              find /home/yehatransport-api -maxdepth 2 -type f -name ".env.backup-*" ! -readable -exec mv -f {} /tmp/yeha-env-backups/ \;
+              bash /home/yehatransport-api/deploy-yeha-vps.sh
+              ARTISAN=$(find /home/yehatransport-api -maxdepth 3 -type f -name artisan | head -n 1)
+              if [ -n "$ARTISAN" ]; then
+                php "$ARTISAN" migrate --force
+              fi
+            '
 
           rm -f ~/.ssh/deploy_key
