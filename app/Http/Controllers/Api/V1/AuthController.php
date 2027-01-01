@@ -52,7 +52,7 @@ class AuthController extends Controller
             return $saved['password_hash'];
         }
 
-        $envHash = env('SUPERADMIN_PASSWORD_HASH');
+        $envHash = config('auth.superadmin_password_hash', env('SUPERADMIN_PASSWORD_HASH'));
         if (is_string($envHash) && $envHash !== '') {
             return $envHash;
         }
@@ -73,7 +73,7 @@ class AuthController extends Controller
         }
 
         // Optional plaintext env fallback for controlled deployments (.env).
-        $envPassword = env('SUPERADMIN_PASSWORD');
+        $envPassword = config('auth.superadmin_password', env('SUPERADMIN_PASSWORD'));
         return is_string($envPassword) && $envPassword !== '' && hash_equals($envPassword, $plain);
     }
 

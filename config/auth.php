@@ -133,6 +133,10 @@ return [
 
     'driver_token_ttl_days' => max(1, (int) env('DRIVER_TOKEN_TTL_DAYS', 30)),
 
+    'superadmin_password_hash' => env('SUPERADMIN_PASSWORD_HASH'),
+
+    'superadmin_password' => env('SUPERADMIN_PASSWORD'),
+
     /*
     | Built-in role keys allowed when the roles table has not been seeded yet.
     | Once roles exist, permissions come strictly from the roles table.
