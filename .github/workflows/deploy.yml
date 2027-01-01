@@ -1,11 +1,13 @@
-
-name: Deploy Yeha Transport to VPS
+﻿name: Deploy Yeha Transport to VPS
 
 on:
   push:
     branches:
       - main
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: yeha-production-deployment
@@ -21,16 +23,39 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup PHP
+      - name: Setup PHP 8.4
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.4'
           extensions: mbstring, pdo_mysql, bcmath, curl, xml, zip, gd, intl
           coverage: none
           tools: composer:v2
 
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-php-8.4-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-php-8.4-composer-
+
+      - name: Verify PHP and Composer
+        run: |
+          php -v
+          composer --version
+
+      - name: Validate Composer files
+        run: composer validate --strict --no-check-publish
+
       - name: Install Composer dependencies
-        run: composer install --no-interaction --prefer-dist --no-progress
+        run: composer install --no-interaction --prefer-dist --no-progress --optimize-autoloader
+
+      - name: Check platform requirements
+        run: composer check-platform-reqs --lock
 
       - name: Verify committed Vite build assets
         run: php scripts/verify-build-assets.php
@@ -42,9 +67,11 @@ jobs:
           VPS_PORT: ${{ secrets.VPS_PORT }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-
         run: |
           set -Eeuo pipefail
+
+          cleanup() { rm -f ~/.ssh/deploy_key; }
+          trap cleanup EXIT
 
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
