@@ -212,6 +212,7 @@ const columns = computed(() => [
   { key: 'driverEarnings', label: 'Driver Earnings', align: 'right', sortable: true },
   { key: 'companyEarnings', label: 'Company Earnings', align: 'right', sortable: true },
   { key: 'walletBalance', label: t('drivers.wallet'), align: 'right', sortable: true },
+  { key: 'actions', label: 'Details', sortable: false, align: 'right' },
 ]);
 
 const realtimeState = ref('connecting'); // connecting | live | polling | offline
@@ -603,6 +604,15 @@ watch(() => tenantStore.activeCompanyId, async () => {
   loadCache();
   await loadDrivers();
 });
+
+watch(selectedDriver, (driver) => {
+  if (!driver) return;
+  const match = carTypes.value.find((s) => (s.label || s.category) === driver.approvedCarType);
+  approvalCategory.value = match?.category || driver.approvedRideCategory || carTypes.value[0]?.category || 'yeha_normal';
+  rejectionReason.value = driver.rejectionReason || '';
+  correctionNote.value = driver.verificationNote || '';
+  requestedDocs.value = Array.isArray(driver.requestedDocumentCategories) ? [...driver.requestedDocumentCategories] : [];
+});
 onBeforeUnmount(() => {
   stopPolling();
   stopRealtime();
@@ -759,6 +769,16 @@ onBeforeUnmount(() => {
 
       <template #cell-walletBalance="{ row }">
         <span class="font-semibold tabular-nums">{{ formatCurrency(Number(row.walletBalance || 0), tenantStore.branding.currency) }}</span>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <button
+          type="button"
+          class="inline-flex items-center rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
+          @click.stop="selectedDriver = row; editing = false"
+        >
+          View
+        </button>
       </template>
     </DataTable>
 
