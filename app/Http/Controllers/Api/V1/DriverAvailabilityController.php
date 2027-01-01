@@ -14,96 +14,89 @@ use Illuminate\Support\Facades\DB;
 
 class DriverAvailabilityController extends Controller
 {
-    public function show(Request $request, CentrifugoService $ably): JsonResponse
+    public function show(Request $request, CentrifugoService $centrifugo): JsonResponse
     {
         /** @var Driver $driver */
         $driver = $request->attributes->get('driver');
-        $driver = $this->freshen($driver->id, $ably);
+        $driver = $this->freshen($driver->id, $centrifugo);
 
-        return response()->json(['data' => $this->payload($driver, $ably)]);
+        return response()->json(['data' => $this->payload($driver, $centrifugo)]);
     }
 
-    public function config(Request $request, CentrifugoService $ably): JsonResponse
+    public function config(Request $request, CentrifugoService $centrifugo): JsonResponse
     {
-        $driver = $this->freshen($request->attributes->get('driver')->id, $ably);
+        $driver = $this->freshen($request->attributes->get('driver')->id, $centrifugo);
 
         return response()->json([
-            'data' => array_merge($ably->configForClient(), [
+            'data' => array_merge($centrifugo->configForClient(), [
                 'clientId' => 'driver:' . $driver->id,
-                'driver' => $this->payload($driver, $ably),
+                'driver' => $this->payload($driver, $centrifugo),
             ]),
         ]);
     }
 
-    public function token(Request $request, CentrifugoService $ably): JsonResponse
+    public function token(Request $request, CentrifugoService $centrifugo): JsonResponse
     {
-        $driver = $this->freshen($request->attributes->get('driver')->id, $ably);
+        $driver = $this->freshen($request->attributes->get('driver')->id, $centrifugo);
 
-        if (! $ably->enabled()) {
+        if (! $centrifugo->enabled()) {
             return response()->json(['ok' => false, 'message' => 'Realtime is not configured.'], 503);
         }
 
         $clientId = 'driver:' . $driver->id;
-        $capability = [
-            $ably->prefix() . ':drivers' => ['subscribe', 'publish', 'presence'],
-            $ably->prefix() . ':driver:' . $driver->id => ['subscribe', 'publish', 'presence'],
-        ];
+        $driverChannel = $centrifugo->prefix() . ':driver:' . $driver->id;
 
-        $tokenRequest = $ably->tokenRequest($clientId, $capability);
         return response()->json([
             'data' => [
-                'tokenRequest' => $tokenRequest,
-                'connectionToken' => $tokenRequest['token'] ?? null,
-                'subscriptionTokens' => $tokenRequest['subscriptionTokens'] ?? [],
+                'connectionToken' => $centrifugo->generateConnectionToken($clientId),
+                'subscriptionTokens' => $centrifugo->subscriptionTokens($clientId, [$driverChannel]),
                 'clientId' => $clientId,
                 'channel' => $driverChannel,
                 'channels' => [
-                    'drivers' => $ably->prefix() . ':drivers',
                     'driver' => $driverChannel,
                 ],
             ],
         ]);
     }
 
-    public function adminConfig(Request $request, CentrifugoService $ably): JsonResponse
+    public function adminConfig(Request $request, CentrifugoService $centrifugo): JsonResponse
     {
         $user = $request->user();
         $clientId = 'admin:' . ($user?->id ?? 'dashboard');
         return response()->json([
-            'data' => array_merge($ably->configForClient(), [
+            'data' => array_merge($centrifugo->configForClient(), [
                 'clientId' => $clientId,
             ]),
         ]);
     }
 
-    public function adminToken(Request $request, CentrifugoService $ably): JsonResponse
+    public function adminToken(Request $request, CentrifugoService $centrifugo): JsonResponse
     {
-        if (! $ably->enabled()) {
+        if (! $centrifugo->enabled()) {
             return response()->json(['ok' => false, 'message' => 'Realtime is not configured.'], 503);
         }
         $user = $request->user();
         $clientId = 'admin:' . ($user?->id ?? 'dashboard');
-        $capability = [
-            $ably->prefix() . ':drivers' => ['subscribe', 'presence'],
-            $ably->prefix() . ':dispatch' => ['subscribe', 'presence'],
-            $ably->prefix() . ':driver:*' => ['subscribe', 'presence'],
-        ];
-        $tokenRequest = $ably->tokenRequest($clientId, $capability);
+        $driversChannel = $centrifugo->prefix() . ':drivers';
+        $dispatchChannel = $centrifugo->prefix() . ':dispatch';
+
         return response()->json([
             'data' => [
-                'tokenRequest' => $tokenRequest,
-                'connectionToken' => $tokenRequest['token'] ?? null,
-                'subscriptionTokens' => $tokenRequest['subscriptionTokens'] ?? [],
+                'connectionToken' => $centrifugo->generateConnectionToken($clientId),
+                'subscriptionTokens' => $centrifugo->subscriptionTokens(
+                    $clientId,
+                    [$driversChannel, $dispatchChannel]
+                ),
                 'clientId' => $clientId,
                 'channels' => [
-                    'drivers' => $ably->prefix() . ':drivers',
-                    'dispatch' => $ably->prefix() . ':dispatch',
+                    'drivers' => $driversChannel,
+                    'dispatch' => $dispatchChannel,
                 ],
             ],
         ]);
     }
 
-    public function update(Request $request, CentrifugoService $ably): JsonResponse
+    public function update(Request $request, CentrifugoService $centrifugo): JsonResponse
     {
         $driver = $request->attributes->get('driver');
 
@@ -199,7 +192,7 @@ class DriverAvailabilityController extends Controller
                 'ok' => false,
                 'code' => 'STALE_AVAILABILITY_INTENT',
                 'message' => 'A newer availability decision was already applied.',
-                'data' => $this->payload($result['driver'], $ably),
+                'data' => $this->payload($result['driver'], $centrifugo),
             ], 409);
         }
         if (isset($result['error'])) {
@@ -213,24 +206,24 @@ class DriverAvailabilityController extends Controller
             $cache->cacheDriverState($result['driver']);
         } catch (\Throwable $e) {}
 
-        $payload = $this->payload($result['driver'], $ably);
+        $payload = $this->payload($result['driver'], $centrifugo);
         try {
             if (! empty($result['changed'])) {
                 $cache->invalidateDashboardStats($result['driver']->company_id);
-                $this->publish($ably, $result['driver'], $payload, 'availability.changed');
+                $this->publish($centrifugo, $result['driver'], $payload, 'availability.changed');
                 $presenceEvent = match ($result['driver']->availability) {
                     'online' => 'driver.online',
                     'busy' => 'driver.on_trip',
                     default => 'driver.offline',
                 };
-                $this->publish($ably, $result['driver'], $payload, $presenceEvent);
+                $this->publish($centrifugo, $result['driver'], $payload, $presenceEvent);
             }
         } catch (\Throwable $e) {}
 
         return response()->json(['data' => $payload]);
     }
 
-    public function heartbeat(Request $request, CentrifugoService $ably): JsonResponse
+    public function heartbeat(Request $request, CentrifugoService $centrifugo): JsonResponse
     {
         $driver = $request->attributes->get('driver');
 
@@ -245,7 +238,7 @@ class DriverAvailabilityController extends Controller
             'connectionStatus' => ['nullable', 'string', 'max:30'],
         ]);
 
-        $result = DB::transaction(function () use ($driver, $data, $ably) {
+        $result = DB::transaction(function () use ($driver, $data, $centrifugo) {
             $driver = Driver::where('id', $driver->id)->lockForUpdate()->firstOrFail();
             $activeTrip = $this->activeTrip($driver->id);
             $before = $this->decisionSignature($driver);
@@ -307,7 +300,7 @@ class DriverAvailabilityController extends Controller
             }
             $fresh = $driver->fresh();
             return [
-                'payload' => $this->payload($fresh, $ably),
+                'payload' => $this->payload($fresh, $centrifugo),
                 'recovered' => $previousConnection !== 'connected' && $fresh->connection_status === 'connected',
                 'changed' => $changed,
             ];
@@ -321,14 +314,14 @@ class DriverAvailabilityController extends Controller
                 $cache = app(YehaCacheService::class);
                 // Refresh authoritative Redis presence TTL; NO heartbeat broadcast.
                 $cache->cacheDriverState($fresh);
-                $payload = $this->payload($fresh, $ably);
+                $payload = $this->payload($fresh, $centrifugo);
                 if ($result['changed']) {
                     $cache->invalidateDashboardStats($fresh->company_id);
-                    $this->publish($ably, $fresh, $payload, 'availability.changed');
+                    $this->publish($centrifugo, $fresh, $payload, 'availability.changed');
                     $presenceEvent = $result['recovered']
                         ? 'driver.online'
                         : (($fresh->availability === 'offline') ? 'driver.offline' : 'driver.on_trip');
-                    $this->publish($ably, $fresh, $payload, $presenceEvent);
+                    $this->publish($centrifugo, $fresh, $payload, $presenceEvent);
                 }
             }
         } catch (\Throwable $e) { report($e); }
@@ -340,7 +333,7 @@ class DriverAvailabilityController extends Controller
      * Explicit driver sign-out: immediately remove dispatch eligibility and
      * Redis presence, without ever ending an active trip.
      */
-    public function logout(Request $request, CentrifugoService $ably): JsonResponse
+    public function logout(Request $request, CentrifugoService $centrifugo): JsonResponse
     {
         $driver = $request->attributes->get('driver');
 
@@ -377,24 +370,24 @@ class DriverAvailabilityController extends Controller
         try {
             $cache->forgetDriverState($resultDriver->id, $resultDriver->company_id);
         } catch (\Throwable $e) {}
-        $payload = $this->payload($resultDriver, $ably);
+        $payload = $this->payload($resultDriver, $centrifugo);
         try {
             $cache->invalidateDashboardStats($resultDriver->company_id);
-            $this->publish($ably, $resultDriver, $payload, 'availability.changed');
-            $this->publish($ably, $resultDriver, $payload, $result['onTrip'] ? 'driver.on_trip' : 'driver.offline');
+            $this->publish($centrifugo, $resultDriver, $payload, 'availability.changed');
+            $this->publish($centrifugo, $resultDriver, $payload, $result['onTrip'] ? 'driver.on_trip' : 'driver.offline');
         } catch (\Throwable $e) {}
 
         return response()->json(['data' => $payload]);
     }
 
-    private function publish(CentrifugoService $ably, Driver $driver, array $payload, string $event): void
+    private function publish(CentrifugoService $centrifugo, Driver $driver, array $payload, string $event): void
     {
-        if (! $ably->enabled()) {
+        if (! $centrifugo->enabled()) {
             return;
         }
         try {
-            $ably->publish($ably->prefix() . ':drivers', $event, $payload);
-            $ably->publish($ably->prefix() . ':driver:' . $driver->id, $event, $payload);
+            $centrifugo->publish($centrifugo->prefix() . ':drivers', $event, $payload);
+            $centrifugo->publish($centrifugo->prefix() . ':driver:' . $driver->id, $event, $payload);
         } catch (\Throwable $e) {
             report($e);
         }
@@ -419,7 +412,7 @@ class DriverAvailabilityController extends Controller
         return max(30, (int) config('services.dispatch.location_stale_after_seconds', 120));
     }
 
-    private function freshen(string $driverId, CentrifugoService $ably): Driver
+    private function freshen(string $driverId, CentrifugoService $centrifugo): Driver
     {
         return DB::transaction(function () use ($driverId) {
             $driver = Driver::where('id', $driverId)->lockForUpdate()->firstOrFail();
@@ -528,7 +521,7 @@ class DriverAvailabilityController extends Controller
         }
     }
 
-    private function payload(Driver $driver, CentrifugoService $ably): array
+    private function payload(Driver $driver, CentrifugoService $centrifugo): array
     {
         $activeTrip = $this->activeTrip($driver->id);
         $lastSeen = $driver->last_heartbeat_at ?: $driver->last_location_at ?: $driver->updated_at;
@@ -589,9 +582,9 @@ class DriverAvailabilityController extends Controller
             'serviceTypes' => $driver->service_types ?? [],
             'offlineReason' => $driver->offline_reason,
             'realtime' => [
-                'enabled' => $ably->enabled(),
-                'channel' => $ably->prefix() . ':driver:' . $driver->id,
-                'driversChannel' => $ably->prefix() . ':drivers',
+                'enabled' => $centrifugo->enabled(),
+                'channel' => $centrifugo->prefix() . ':driver:' . $driver->id,
+                'driversChannel' => $centrifugo->prefix() . ':drivers',
             ],
         ];
     }

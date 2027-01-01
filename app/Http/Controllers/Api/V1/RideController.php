@@ -48,7 +48,7 @@ class RideController extends Controller
      * resolution (respecting unique phone), route distance guard, and fare
      * calculation. Safe against duplicate submits via clientRequestId.
      */
-    public function store(Request $request, RoutingService $routing, CentrifugoService $ably): JsonResponse
+    public function store(Request $request, RoutingService $routing, CentrifugoService $centrifugo): JsonResponse
     {
         $data = $request->validate([
             'clientRequestId' => ['nullable', 'string', 'max:80'],
@@ -323,9 +323,9 @@ class RideController extends Controller
             ], 500);
         }
 
-        if ($ably->enabled()) {
+        if ($centrifugo->enabled()) {
             try {
-                $ably->publish($ably->prefix() . ':drivers', 'ride.status', [
+                $centrifugo->publish($centrifugo->prefix() . ':drivers', 'ride.status', [
                     'rideId' => $ride->id,
                     'reference' => $ride->reference,
                     'status' => $ride->status,
@@ -340,7 +340,7 @@ class RideController extends Controller
             foreach ($cancelledRideIds as $cancelledRideId) {
                 try {
                     $cancelledRide = Ride::find($cancelledRideId);
-                    $ably->publish($ably->prefix() . ':drivers', 'ride.status', [
+                    $centrifugo->publish($centrifugo->prefix() . ':drivers', 'ride.status', [
                         'rideId' => $cancelledRide?->id,
                         'reference' => $cancelledRide?->reference,
                         'status' => 'cancelled',
@@ -359,7 +359,7 @@ class RideController extends Controller
         ], 201);
     }
 
-    public function updateStatus(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
+    public function updateStatus(Request $request, string $rideId, CentrifugoService $centrifugo): JsonResponse
     {
         $data = $request->validate([
             'status' => ['required', 'in:pending,searching,driver_assigned,accepted,driver_arriving,arrived,in_progress,completed,cancelled'],
@@ -387,9 +387,9 @@ class RideController extends Controller
         $ride->timeline = $timeline;
         $ride->save();
 
-        if ($ably->enabled()) {
+        if ($centrifugo->enabled()) {
             try {
-                $ably->publish($ably->prefix() . ':drivers', 'ride.status', [
+                $centrifugo->publish($centrifugo->prefix() . ':drivers', 'ride.status', [
                     'rideId' => $ride->id,
                     'reference' => $ride->reference,
                     'status' => $ride->status,

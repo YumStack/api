@@ -8,7 +8,7 @@ This repository is a **Laravel application** with a **Vue 3 (JavaScript) SPA** i
 
 - **Backend:** Laravel 13, PHP 8.2+, Sanctum (token auth), MySQL
 - **Frontend:** Vue 3, JavaScript (no TypeScript), Vite, Pinia, Vue Router, Vue I18n, Tailwind CSS v4
-- **Realtime/Maps:** Ably (public key, optional), Google Maps (optional)
+- **Realtime/Maps:** Self-hosted Centrifugo v6, Google Maps (optional)
 
 ## Project Structure
 
@@ -110,8 +110,8 @@ VITE_DEFAULT_LANGUAGE=en
 VITE_GOOGLE_MAPS_API_KEY=
 VITE_GOOGLE_MAPS_MAP_ID=DEMO_MAP_ID
 
-# Ably Realtime (PUBLIC key only; never expose secret key)
-VITE_ABLY_PUBLIC_KEY=
+# Centrifugo Realtime (public WebSocket URL only; keep API/HMAC secrets server-side)
+VITE_CENTRIFUGO_WS_URL=wss://socket.yehatransport.com/connection/websocket
 ```
 
 Generate app key:
@@ -256,11 +256,11 @@ use the same HTTPS domain.
 | 500 error | Check `storage/logs/laravel.log`; verify permissions for `storage/` and `bootstrap/cache/` |
 | White page / blank app | Ensure `public/build/manifest.json` exists and domain points to `public/` |
 | Login/session issues on HTTPS | Set correct `APP_URL`, `SESSION_DOMAIN`, `SESSION_SECURE_COOKIE=true`, then clear config cache |
-| Map/Ably not working | Set `VITE_GOOGLE_MAPS_API_KEY` / `VITE_ABLY_PUBLIC_KEY` in `.env`; rebuild if not using runtime injection path |
+| Map/Centrifugo not working | Set `VITE_GOOGLE_MAPS_API_KEY` / `VITE_CENTRIFUGO_WS_URL` in `.env`; rebuild if not using runtime injection path |
 | 404 on refresh (SPA route) | Ensure web server routes to Laravel (`public/index.php`) and `routes/web.php` fallback is active |
 
 ## Security Notes
 
 - Do not commit `.env`
-- Never expose Ably secret keys to frontend (only public key)
+- Never expose `CENTRIFUGO_API_KEY` or `CENTRIFUGO_TOKEN_HMAC_SECRET_KEY` to frontend or mobile clients
 - Restrict Google Maps browser key by domain/referrer

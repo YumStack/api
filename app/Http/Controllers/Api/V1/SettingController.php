@@ -268,10 +268,6 @@ class SettingController extends Controller
             'tokenHmacSecretKey' => !empty($s['tokenHmacSecretKey']) ? '********' : '',
             'hasTokenSecret' => !empty($s['tokenHmacSecretKey']) || (string) config('services.centrifugo.token_hmac_secret_key', '') !== '',
             'channelPrefix' => (string) ($s['channelPrefix'] ?? config('services.centrifugo.channel_prefix', 'yeha')),
-            // Backward-compat keys used by older admin UI:
-            'publicKey' => '',
-            'serverKey' => !empty($s['apiKey']) ? '********' : '',
-            'hasServerKey' => !empty($s['apiKey']) || (string) config('services.centrifugo.api_key', '') !== '',
             'updatedAt' => $s['updatedAt'] ?? null,
         ]);
     }
@@ -284,9 +280,6 @@ class SettingController extends Controller
             'apiKey' => ['nullable', 'string', 'max:500'],
             'tokenHmacSecretKey' => ['nullable', 'string', 'max:500'],
             'channelPrefix' => ['nullable', 'string', 'max:100'],
-            // Legacy field names accepted but mapped safely.
-            'serverKey' => ['nullable', 'string', 'max:500'],
-            'publicKey' => ['nullable', 'string', 'max:500'],
         ]);
         $current = SystemSetting::getValue('centrifugo', []);
         if (!is_array($current)) $current = [];
@@ -297,12 +290,11 @@ class SettingController extends Controller
         if (array_key_exists('channelPrefix', $data)) {
             $next['channelPrefix'] = trim((string) $data['channelPrefix']) ?: 'yeha';
         }
-        foreach (['apiKey', 'tokenHmacSecretKey', 'serverKey'] as $secretField) {
+        foreach (['apiKey', 'tokenHmacSecretKey'] as $secretField) {
             if (! array_key_exists($secretField, $data)) continue;
             $v = trim((string) $data[$secretField]);
-            $target = $secretField === 'serverKey' ? 'apiKey' : $secretField;
-            if ($v !== '' && $v !== '********') $next[$target] = $v;
-            if ($v === '') unset($next[$target]);
+            if ($v !== '' && $v !== '********') $next[$secretField] = $v;
+            if ($v === '') unset($next[$secretField]);
         }
         $next['updatedAt'] = now()->toISOString();
         SystemSetting::setValue('centrifugo', $next);
@@ -497,11 +489,6 @@ class SettingController extends Controller
             ],
             'centrifugo' => [
                 'wsUrl' => $wsUrl,
-                'channelPrefix' => $prefix,
-            ],
-            // Backward-compatible key (no Ably secrets exposed).
-            'ably' => [
-                'publicKey' => '',
                 'channelPrefix' => $prefix,
             ],
             'firebase' => [

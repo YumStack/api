@@ -115,7 +115,7 @@ watch(() => tenantStore.activeCompanyId, loadNotifications);
           <label class="block text-xs font-bold text-neutral-900 dark:text-neutral-100">{{ t('notifications.channel') }}</label>
           <select v-model="form.channel" class="mt-1 w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white">
             <option value="push">Firebase Cloud Messaging (Push)</option>
-            <option value="ably">Centrifugo Live In-App Banner</option>
+            <option value="centrifugo">Centrifugo Live In-App Banner</option>
             <option value="sms">Ethio Telecom SMS Gateway</option>
             <option value="email">SMTP / Laravel Mail</option>
           </select>

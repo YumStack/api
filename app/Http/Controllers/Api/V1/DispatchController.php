@@ -113,7 +113,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function dispatch(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
+    public function dispatch(Request $request, string $rideId, CentrifugoService $centrifugo): JsonResponse
     {
         $data = $request->validate([
             'driver_ids' => ['nullable', 'array'],
@@ -133,7 +133,7 @@ class DispatchController extends Controller
         $freshRide = null;
 
         $outcome = DB::transaction(function () use (
-            $request, $rideId, $data, $ably, $now, $expiresAt, $expirySeconds, $maxDrivers,
+            $request, $rideId, $data, $centrifugo, $now, $expiresAt, $expirySeconds, $maxDrivers,
             &$created, &$expiredDriverIds, &$freshRide
         ) {
             $lockedRide = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
@@ -219,24 +219,24 @@ class DispatchController extends Controller
 
             $freshRide = $lockedRide->fresh();
 
-            DB::afterCommit(function () use ($ably, $created, $expiredDriverIds, $drivers, $freshRide, $now, $expirySeconds) {
+            DB::afterCommit(function () use ($centrifugo, $created, $expiredDriverIds, $drivers, $freshRide, $now, $expirySeconds) {
                 foreach ($created as $entry) {
                     $payload = $this->rideOfferPayload($freshRide, $entry['driver'], $entry['offer'], $expirySeconds);
-                    $this->publishToDriver($ably, $entry['offer']->driver_id, 'trip.requested', $payload);
+                    $this->publishToDriver($centrifugo, $entry['offer']->driver_id, 'trip.requested', $payload);
                     $this->sendTripRequestPush($entry['driver'], $freshRide, $entry['offer'], $expirySeconds);
                 }
                 foreach (array_unique($expiredDriverIds) as $driverId) {
-                    $this->notifyUnavailable($ably, (string) $driverId, $freshRide->id, 'EXPIRED', $now);
+                    $this->notifyUnavailable($centrifugo, (string) $driverId, $freshRide->id, 'EXPIRED', $now);
                 }
 
-                $this->publishDrivers($ably, 'dispatch.update', [
+                $this->publishDrivers($centrifugo, 'dispatch.update', [
                     'rideId' => $freshRide->id,
                     'status' => $freshRide->status,
                     'sentCount' => count($created),
                     'timeoutSeconds' => $expirySeconds,
                     'timestamp' => $now->toISOString(),
                 ]);
-                $this->publishDrivers($ably, 'ride.status', [
+                $this->publishDrivers($centrifugo, 'ride.status', [
                     'rideId' => $freshRide->id,
                     'reference' => $freshRide->reference,
                     'status' => $freshRide->status,
@@ -260,7 +260,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function dispatchStatus(string $rideId, CentrifugoService $ably): JsonResponse
+    public function dispatchStatus(string $rideId, CentrifugoService $centrifugo): JsonResponse
     {
         $now = now();
         $cancelled = false;
@@ -268,7 +268,7 @@ class DispatchController extends Controller
             $cancelled = self::cancelUnansweredRides(Ride::where('id', $rideId), $now) !== [];
         });
         if ($cancelled) {
-            $this->publishCancelledStatus($ably, $rideId, $now);
+            $this->publishCancelledStatus($centrifugo, $rideId, $now);
         }
 
         $ride = Ride::findOrFail($rideId);
@@ -357,19 +357,19 @@ class DispatchController extends Controller
         return $cancelled;
     }
 
-    private function publishCancelledStatus(CentrifugoService $ably, string $rideId, Carbon $now): void
+    private function publishCancelledStatus(CentrifugoService $centrifugo, string $rideId, Carbon $now): void
     {
-        if (! $ably->enabled()) {
+        if (! $centrifugo->enabled()) {
             return;
         }
         $ride = Ride::find($rideId);
-        $this->publishDrivers($ably, 'dispatch.update', [
+        $this->publishDrivers($centrifugo, 'dispatch.update', [
             'rideId' => $rideId,
             'status' => 'cancelled',
             'reason' => 'NO_DRIVER_ACCEPTED',
             'timestamp' => $now->toISOString(),
         ]);
-        $this->publishDrivers($ably, 'ride.status', [
+        $this->publishDrivers($centrifugo, 'ride.status', [
             'rideId' => $rideId,
             'reference' => $ride?->reference,
             'status' => 'cancelled',
@@ -377,7 +377,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function expireSession(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
+    public function expireSession(Request $request, string $rideId, CentrifugoService $centrifugo): JsonResponse
     {
         $now = now();
         $driverIds = [];
@@ -415,7 +415,7 @@ class DispatchController extends Controller
 
         $freshRide = $freshRide ?: Ride::findOrFail($rideId);
         foreach (array_unique($driverIds) as $driverId) {
-            $this->notifyUnavailable($ably, (string) $driverId, $freshRide->id, 'EXPIRED', $now);
+            $this->notifyUnavailable($centrifugo, (string) $driverId, $freshRide->id, 'EXPIRED', $now);
         }
         if (!empty($driverIds)) {
             $payload = [
@@ -424,7 +424,7 @@ class DispatchController extends Controller
                 'reason' => 'DISPATCH_SESSION_EXPIRED',
                 'timestamp' => $now->toISOString(),
             ];
-            $this->publishDrivers($ably, 'dispatch.update', $payload);
+            $this->publishDrivers($centrifugo, 'dispatch.update', $payload);
         }
 
         return response()->json([
@@ -434,7 +434,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function cancel(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
+    public function cancel(Request $request, string $rideId, CentrifugoService $centrifugo): JsonResponse
     {
         $data = $request->validate([
             'reason' => ['nullable', 'string', 'max:500'],
@@ -443,7 +443,7 @@ class DispatchController extends Controller
         $now = now();
         $driverIds = [];
         $freshRide = null;
-        $outcome = DB::transaction(function () use ($request, $rideId, $data, $ably, $now, &$driverIds, &$freshRide) {
+        $outcome = DB::transaction(function () use ($request, $rideId, $data, $centrifugo, $now, &$driverIds, &$freshRide) {
             $ride = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
             if (in_array($ride->status, self::TERMINAL_RIDE_STATUSES, true)) {
                 return null;
@@ -477,13 +477,13 @@ class DispatchController extends Controller
             $ride->save();
             $freshRide = $ride->fresh();
 
-            DB::afterCommit(function () use ($ably, $driverIds, $freshRide, $now) {
+            DB::afterCommit(function () use ($centrifugo, $driverIds, $freshRide, $now) {
                 foreach (array_unique($driverIds) as $driverId) {
-                    $this->notifyUnavailable($ably, (string) $driverId, $freshRide->id, 'CANCELLED', $now);
+                    $this->notifyUnavailable($centrifugo, (string) $driverId, $freshRide->id, 'CANCELLED', $now);
                 }
                 $payload = ['rideId' => $freshRide->id, 'status' => 'cancelled', 'reason' => 'CANCELLED', 'timestamp' => $now->toISOString()];
-                $this->publishDrivers($ably, 'dispatch.update', $payload);
-                $this->publishDrivers($ably, 'ride.status', [
+                $this->publishDrivers($centrifugo, 'dispatch.update', $payload);
+                $this->publishDrivers($centrifugo, 'ride.status', [
                     'rideId' => $freshRide->id,
                     'reference' => $freshRide->reference,
                     'status' => 'cancelled',
@@ -506,7 +506,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function driverOffers(Request $request, CentrifugoService $ably): JsonResponse
+    public function driverOffers(Request $request, CentrifugoService $centrifugo): JsonResponse
     {
         $driver = $request->attributes->get('driver');
         $now = now();
@@ -524,12 +524,12 @@ class DispatchController extends Controller
         });
 
         if ($expiredRideIds !== [] || $cancelledRideIds !== []) {
-            DB::afterCommit(function () use ($ably, $driver, $expiredRideIds, $cancelledRideIds, $now) {
+            DB::afterCommit(function () use ($centrifugo, $driver, $expiredRideIds, $cancelledRideIds, $now) {
                 foreach ($expiredRideIds as $rideId) {
-                    $this->notifyUnavailable($ably, (string) $driver->id, (string) $rideId, 'EXPIRED', $now);
+                    $this->notifyUnavailable($centrifugo, (string) $driver->id, (string) $rideId, 'EXPIRED', $now);
                 }
                 foreach (array_unique($cancelledRideIds) as $rideId) {
-                    $this->publishCancelledStatus($ably, (string) $rideId, $now);
+                    $this->publishCancelledStatus($centrifugo, (string) $rideId, $now);
                 }
             });
         }
@@ -561,14 +561,14 @@ class DispatchController extends Controller
         return response()->json(['data' => $result]);
     }
 
-    public function accept(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
+    public function accept(Request $request, string $rideId, CentrifugoService $centrifugo): JsonResponse
     {
         $driver = $request->attributes->get('driver');
         $now = now();
         $expiredDriverIds = [];
         $freshDriver = null;
 
-        $result = DB::transaction(function () use ($rideId, $driver, $now, $ably, &$expiredDriverIds, &$freshDriver) {
+        $result = DB::transaction(function () use ($rideId, $driver, $now, $centrifugo, &$expiredDriverIds, &$freshDriver) {
             // Lock the ride first so every accept/cancel for this ride is serialized.
             $ride = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
             $offer = RideDispatchOffer::where('ride_id', $rideId)
@@ -683,7 +683,7 @@ class DispatchController extends Controller
             $winnerName = $ride->driver_name;
 
             DB::afterCommit(function () use (
-                $ably, $freshRide, $freshDriver, $winnerId, $winnerName,
+                $centrifugo, $freshRide, $freshDriver, $winnerId, $winnerName,
                 $otherDriverIds, $expiredDriverIds, $now
             ) {
                 $payload = [
@@ -703,16 +703,16 @@ class DispatchController extends Controller
                     'timestamp' => $now->toISOString(),
                 ];
 
-                $this->publishToDriver($ably, (string) $winnerId, 'trip.assigned', $payload);
+                $this->publishToDriver($centrifugo, (string) $winnerId, 'trip.assigned', $payload);
                 foreach (array_unique($otherDriverIds) as $otherId) {
-                    $this->notifyUnavailable($ably, (string) $otherId, $freshRide->id, 'RIDE_TAKEN', $now);
+                    $this->notifyUnavailable($centrifugo, (string) $otherId, $freshRide->id, 'RIDE_TAKEN', $now);
                 }
                 foreach (array_unique($expiredDriverIds) as $expiredId) {
                     if ((string) $expiredId === (string) $winnerId) continue;
-                    $this->notifyUnavailable($ably, (string) $expiredId, $freshRide->id, 'EXPIRED', $now);
+                    $this->notifyUnavailable($centrifugo, (string) $expiredId, $freshRide->id, 'EXPIRED', $now);
                 }
 
-                $this->publishDrivers($ably, 'availability.changed', [
+                $this->publishDrivers($centrifugo, 'availability.changed', [
                     'driverId' => $winnerId,
                     'name' => $winnerName,
                     'availability' => 'on_trip',
@@ -721,8 +721,8 @@ class DispatchController extends Controller
                     'activeTripId' => $freshRide->id,
                     'lastSeenAt' => $now->toISOString(),
                 ]);
-                $this->publishDrivers($ably, 'dispatch.update', $payload);
-                $this->publishDrivers($ably, 'ride.status', [
+                $this->publishDrivers($centrifugo, 'dispatch.update', $payload);
+                $this->publishDrivers($centrifugo, 'ride.status', [
                     'rideId' => $freshRide->id,
                     'reference' => $freshRide->reference,
                     'status' => $freshRide->status,
@@ -745,7 +745,7 @@ class DispatchController extends Controller
         ]);
     }
 
-    public function reject(Request $request, string $rideId, CentrifugoService $ably): JsonResponse
+    public function reject(Request $request, string $rideId, CentrifugoService $centrifugo): JsonResponse
     {
         $driver = $request->attributes->get('driver');
         $data = $request->validate(['reason' => ['nullable', 'string', 'max:500']]);
@@ -789,18 +789,18 @@ class DispatchController extends Controller
         });
 
         $expiredRideId = $expired ? $rideId : null;
-        DB::afterCommit(function () use ($ably, $rideId, $driver, $expiredRideId, $cancelled, $now) {
-            $this->publishDrivers($ably, 'dispatch.update', [
+        DB::afterCommit(function () use ($centrifugo, $rideId, $driver, $expiredRideId, $cancelled, $now) {
+            $this->publishDrivers($centrifugo, 'dispatch.update', [
                 'rideId' => $rideId,
                 'driverId' => $driver->id,
                 'status' => 'rejected',
                 'timestamp' => $now->toISOString(),
             ]);
             if ($expiredRideId !== null) {
-                $this->notifyUnavailable($ably, (string) $driver->id, $expiredRideId, 'EXPIRED', $now);
+                $this->notifyUnavailable($centrifugo, (string) $driver->id, $expiredRideId, 'EXPIRED', $now);
             }
             if ($cancelled) {
-                $this->publishCancelledStatus($ably, $rideId, $now);
+                $this->publishCancelledStatus($centrifugo, $rideId, $now);
             }
         });
 
@@ -904,7 +904,7 @@ class DispatchController extends Controller
         return $stale->pluck('ride_id')->map(fn ($id) => (string) $id)->unique()->values()->all();
     }
 
-    private function notifyUnavailable(CentrifugoService $ably, string $driverId, string $rideId, string $reason, ?Carbon $now = null): void
+    private function notifyUnavailable(CentrifugoService $centrifugo, string $driverId, string $rideId, string $reason, ?Carbon $now = null): void
     {
         if ($driverId === '' || $rideId === '') return;
         $now = $now ?: now();
@@ -914,8 +914,8 @@ class DispatchController extends Controller
             'reason' => $reason,
             'timestamp' => $now->toISOString(),
         ];
-        $this->publishToDriver($ably, $driverId, 'ride.unavailable', $payload);
-        $this->publishToDriver($ably, $driverId, 'trip.cancelled', $payload);
+        $this->publishToDriver($centrifugo, $driverId, 'ride.unavailable', $payload);
+        $this->publishToDriver($centrifugo, $driverId, 'trip.cancelled', $payload);
         $this->sendTripCancelledPush($driverId, $rideId, $reason);
     }
 
@@ -1171,21 +1171,21 @@ class DispatchController extends Controller
         return $earth * $c;
     }
 
-    private function publishToDriver(CentrifugoService $ably, string $driverId, string $event, array $payload): void
+    private function publishToDriver(CentrifugoService $centrifugo, string $driverId, string $event, array $payload): void
     {
-        if (!$ably->enabled()) return;
+        if (!$centrifugo->enabled()) return;
         try {
-            $ably->publish($ably->prefix() . ':driver:' . $driverId, $event, $payload);
+            $centrifugo->publish($centrifugo->prefix() . ':driver:' . $driverId, $event, $payload);
         } catch (\Throwable $e) {
             report($e);
         }
     }
 
-    private function publishDrivers(CentrifugoService $ably, string $event, array $payload): void
+    private function publishDrivers(CentrifugoService $centrifugo, string $event, array $payload): void
     {
-        if (!$ably->enabled()) return;
+        if (!$centrifugo->enabled()) return;
         try {
-            $ably->publish($ably->prefix() . ':drivers', $event, $payload);
+            $centrifugo->publish($centrifugo->prefix() . ':drivers', $event, $payload);
         } catch (\Throwable $e) {
             report($e);
         }

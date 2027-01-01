@@ -1,6 +1,6 @@
 # YEHA Redis (Shared Hosting / cPanel)
 
-This implementation adds **safe, optional Redis caching** without changing Flutter API contracts, and without requiring VPS/root access. Realtime uses self-hosted Centrifugo (Ably removed).
+This implementation adds **safe, optional Redis caching** without changing Flutter API contracts, and without requiring VPS/root access. Realtime uses self-hosted Centrifugo v6.
 
 ## What was implemented
 - `config/yeha.php` cache TTL/key config (env-tunable).
@@ -72,7 +72,7 @@ This implementation adds **safe, optional Redis caching** without changing Flutt
 ## Safety / source of truth
 - **MySQL remains authoritative** for rides, assignments, wallet balances/transactions, commissions, and completed trip history.
 - Redis is used for temporary state/cache only.
-- Driver online status still expires by stale heartbeat (`CENTRIFUGO_STALE_TIMEOUT_SECONDS` (or legacy `ABLY_STALE_TIMEOUT_SECONDS` env fallback)) and DB is updated by existing stale-handling logic.
+- Driver online status still expires by stale heartbeat (`CENTRIFUGO_STALE_TIMEOUT_SECONDS`) and DB is updated by existing stale-handling logic.
 - Active-trip GPS is not published to general availability channel (existing behavior preserved).
 
 ## Performance measurement (before/after)

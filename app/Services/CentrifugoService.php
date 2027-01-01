@@ -13,10 +13,6 @@ class CentrifugoService
     {
         try {
             $s = \App\Models\SystemSetting::getValue('centrifugo', []);
-            if (! is_array($s) || $s === []) {
-                // Backward compat: read old ably settings for prefix only.
-                $s = \App\Models\SystemSetting::getValue('ably', []);
-            }
             return is_array($s) ? $s : [];
         } catch (\Throwable $e) {
             return [];
@@ -52,7 +48,7 @@ class CentrifugoService
     private function apiKey(): string
     {
         $s = $this->settings();
-        $key = trim((string) ($s['apiKey'] ?? $s['serverKey'] ?? ''));
+        $key = trim((string) ($s['apiKey'] ?? ''));
         if ($key !== '') return $key;
         return trim((string) config('services.centrifugo.api_key', ''));
     }
@@ -60,7 +56,7 @@ class CentrifugoService
     private function tokenSecret(): string
     {
         $s = $this->settings();
-        $key = trim((string) ($s['tokenHmacSecretKey'] ?? $s['tokenSecret'] ?? ''));
+        $key = trim((string) ($s['tokenHmacSecretKey'] ?? ''));
         if ($key !== '') return $key;
         return trim((string) config('services.centrifugo.token_hmac_secret_key', ''));
     }
@@ -105,41 +101,26 @@ class CentrifugoService
     }
 
     /**
-     * Backward-compatible shape for existing clients that expect tokenRequest.
-     * For Centrifugo we return a connection token plus per-channel subscription tokens.
-     *
-     * Accepts either a list of channels or an Ably-style capability map.
+     * Issue subscribe-only JWTs for an explicit list of channels in this tenant.
+     * Wildcards and channels outside the configured prefix are rejected.
      */
-    public function tokenRequest(string $clientId, array $channelsOrCapability = []): array
+    public function subscriptionTokens(string $clientId, array $channels): array
     {
-        $channels = [];
-        if ($channelsOrCapability !== []) {
-            $isList = array_keys($channelsOrCapability) === range(0, count($channelsOrCapability) - 1);
-            if ($isList) {
-                $channels = array_values(array_filter($channelsOrCapability, fn ($v) => is_string($v) && $v !== ''));
-            } else {
-                // Ably-style capability map: [channel => [permissions...]]
-                $channels = array_values(array_filter(array_keys($channelsOrCapability), fn ($v) => is_string($v) && $v !== ''));
-            }
-        }
-        $channels = array_values(array_unique($channels));
-
-        $connectionToken = $this->generateConnectionToken($clientId);
-        $subscriptions = [];
+        $prefix = $this->prefix() . ':';
+        $tokens = [];
         foreach ($channels as $channel) {
-            // Do not issue wildcard channel subscriptions; resolve explicit channels only.
-            if (str_contains($channel, '*')) {
-                continue;
+            if (! is_string($channel) || $channel === '') {
+                throw new \InvalidArgumentException('Centrifugo channel must be a non-empty string.');
             }
-            $subscriptions[$channel] = $this->generateSubscriptionToken($clientId, $channel);
+            if (str_contains($channel, '*') || str_contains($channel, '?')) {
+                throw new \InvalidArgumentException('Wildcard Centrifugo channels are not allowed.');
+            }
+            if (! str_starts_with($channel, $prefix)) {
+                throw new \InvalidArgumentException('Centrifugo channel is outside the configured prefix.');
+            }
+            $tokens[$channel] = $this->generateSubscriptionToken($clientId, $channel);
         }
-        return [
-            'token' => $connectionToken,
-            'subscriptionTokens' => $subscriptions,
-            // Legacy field name kept for compatibility.
-            'keyName' => null,
-            'clientId' => $clientId,
-        ];
+        return $tokens;
     }
 
     public function publish(string $channel, string $name, array $data): bool

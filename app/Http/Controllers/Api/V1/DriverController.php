@@ -16,7 +16,7 @@ use Illuminate\Validation\Rule;
 
 class DriverController extends Controller
 {
-    public function index(Request $request, \App\Services\CentrifugoService $ably): JsonResponse
+    public function index(Request $request, \App\Services\CentrifugoService $centrifugo): JsonResponse
     {
         $query = Driver::query()->orderBy('name');
 
@@ -66,7 +66,7 @@ class DriverController extends Controller
         $staleAfter = max(60, (int) config('services.centrifugo.stale_timeout_seconds', 180));
 
         return response()->json([
-            'data' => $drivers->map(function (Driver $driver) use ($stats, $wallets, $activeTrips, $staleAfter, $ably) {
+            'data' => $drivers->map(function (Driver $driver) use ($stats, $wallets, $activeTrips, $staleAfter, $centrifugo) {
                 $row = $stats->get($driver->id);
                 $wallet = $wallets->get($driver->id);
                 $activeTrip = $activeTrips->get($driver->id);
@@ -148,12 +148,12 @@ class DriverController extends Controller
                 $payload['lastLocationAt'] = $onTrip ? null : ($driver->last_location_at?->toISOString());
                 $payload['location'] = $onTrip ? null : $driver->location;
 
-                if ($changed && $ably->enabled()) {
+                if ($changed && $centrifugo->enabled()) {
                     try {
-                        $channel = $ably->prefix() . ':drivers';
-                        $ably->publish($channel, 'availability.changed', $payload);
+                        $channel = $centrifugo->prefix() . ':drivers';
+                        $centrifugo->publish($channel, 'availability.changed', $payload);
                         if ($event) {
-                            $ably->publish($channel, $event, $payload);
+                            $centrifugo->publish($channel, $event, $payload);
                         }
                     } catch (\Throwable $e) {
                         report($e);

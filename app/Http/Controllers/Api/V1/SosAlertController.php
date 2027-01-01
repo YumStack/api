@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 class SosAlertController extends Controller
 {
     // Driver app: create SOS alert
-    public function store(Request $request, CentrifugoService $ably): JsonResponse
+    public function store(Request $request, CentrifugoService $centrifugo): JsonResponse
     {
         $driver = $request->attributes->get('driver');
         $data = $request->validate([
@@ -41,7 +41,7 @@ class SosAlertController extends Controller
         ]);
 
         $payload = $this->payload($alert->fresh(['driver']));
-        $this->publish($ably, $alert, 'sos.created', $payload);
+        $this->publish($centrifugo, $alert, 'sos.created', $payload);
 
         return response()->json(['ok' => true, 'data' => $payload], 201);
     }
@@ -71,7 +71,7 @@ class SosAlertController extends Controller
     }
 
     // Admin: update status
-    public function update(Request $request, string $id, CentrifugoService $ably): JsonResponse
+    public function update(Request $request, string $id, CentrifugoService $centrifugo): JsonResponse
     {
         $alert = SosAlert::findOrFail($id);
         $data = $request->validate([
@@ -87,7 +87,7 @@ class SosAlertController extends Controller
         $alert->save();
 
         $payload = $this->payload($alert->fresh(['driver']));
-        $this->publish($ably, $alert, 'sos.updated', $payload);
+        $this->publish($centrifugo, $alert, 'sos.updated', $payload);
 
         return response()->json(['ok' => true, 'data' => $payload]);
     }
@@ -112,13 +112,13 @@ class SosAlertController extends Controller
         ];
     }
 
-    private function publish(CentrifugoService $ably, SosAlert $alert, string $event, array $payload): void
+    private function publish(CentrifugoService $centrifugo, SosAlert $alert, string $event, array $payload): void
     {
         try {
-            $prefix = $ably->prefix();
-            $ably->publish($prefix . ':drivers', $event, $payload);
-            $ably->publish($prefix . ':driver:' . $alert->driver_id, $event, $payload);
-            $ably->publish($prefix . ':dispatch', $event, $payload);
+            $prefix = $centrifugo->prefix();
+            $centrifugo->publish($prefix . ':drivers', $event, $payload);
+            $centrifugo->publish($prefix . ':driver:' . $alert->driver_id, $event, $payload);
+            $centrifugo->publish($prefix . ':dispatch', $event, $payload);
         } catch (\Throwable $e) {
             report($e);
         }

@@ -14,7 +14,7 @@ $proc = proc_open('php artisan migrate:fresh --force', [1=>['pipe','w'],2=>['pip
 $out=stream_get_contents($pipes[1]); $err=stream_get_contents($pipes[2]); foreach($pipes as $p) fclose($p); $code=proc_close($proc); echo $out,$err; if($code!==0) exit($code);
 putenv('DB_CONNECTION=mysql'); putenv("DB_DATABASE={$dbName}"); $_ENV['DB_CONNECTION']='mysql'; $_ENV['DB_DATABASE']=$dbName; $_SERVER['DB_CONNECTION']='mysql'; $_SERVER['DB_DATABASE']=$dbName;
 $app=require $root.'/bootstrap/app.php'; $kernel=$app->make(Illuminate\Contracts\Console\Kernel::class); $kernel->bootstrap();
-config(['database.connections.mysql.database'=>$dbName,'cache.default'=>'array','queue.default'=>'sync','services.ably.key'=>'']);
+config(['database.connections.mysql.database'=>$dbName,'cache.default'=>'array','queue.default'=>'sync','services.centrifugo.api_key'=>'']);
 Illuminate\Support\Facades\DB::purge('mysql'); Illuminate\Support\Facades\DB::reconnect('mysql');
 $company=App\Models\Company::create(['id'=>'comp_race','name'=>'Race','slug'=>'race','status'=>'active','branding'=>[],'modules'=>[],'fare_config'=>[],'stats'=>[]]);
 $ride=App\Models\Ride::create(['id'=>'ride_race_1','reference'=>'YH-RACE-1','company_id'=>$company->id,'passenger_name'=>'Race Passenger','passenger_phone'=>'+251911000000','pickup'=>['name'=>'A','lat'=>13.4967,'lng'=>39.4753],'destination'=>['name'=>'B','lat'=>13.5050,'lng'=>39.4850],'distance_km'=>1.5,'duration_min'=>6,'fare_amount'=>100,'currency'=>'ETB','payment_method'=>'cash','status'=>'searching','source'=>'call_center','drive_type'=>'ride','timeline'=>[],'fare_category'=>'ride_standard','fare_breakdown'=>[]]);

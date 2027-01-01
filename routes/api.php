@@ -75,8 +75,6 @@ Route::prefix('v1')->group(function () {
         Route::post('availability/heartbeat', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'heartbeat']);
         Route::post('logout', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'logout']);
         Route::get('realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'config']);
-        Route::post('realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
-        Route::post('realtime/centrifugo-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
         Route::post('realtime/token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
 
         Route::get('sos', [\App\Http\Controllers\Api\V1\SosAlertController::class, 'myAlerts']);
@@ -226,9 +224,7 @@ Route::prefix('v1')->group(function () {
         Route::put('settings/fcm', [SettingController::class, 'updateFcmSettings']);
         Route::get('settings/maps', [SettingController::class, 'getMapsSettings']);
         Route::put('settings/maps', [SettingController::class, 'updateMapsSettings']);
-        Route::get('settings/ably', [SettingController::class, 'getRealtimeSettings']);
         Route::get('settings/centrifugo', [SettingController::class, 'getRealtimeSettings']);
-        Route::put('settings/ably', [SettingController::class, 'updateRealtimeSettings']);
         Route::put('settings/centrifugo', [SettingController::class, 'updateRealtimeSettings']);
         Route::get('settings/app-update', [SettingController::class, 'getAppUpdateSettings']);
         Route::put('settings/app-update', [SettingController::class, 'updateAppUpdateSettings']);
@@ -236,8 +232,6 @@ Route::prefix('v1')->group(function () {
         Route::put('settings/superadmin-account', [SettingController::class, 'updateSuperAdminAccount']);
 
         Route::get('admin/realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminConfig']);
-        Route::post('admin/realtime/ably-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminToken']);
-        Route::post('admin/realtime/centrifugo-token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminToken']);
         Route::post('admin/realtime/token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'adminToken']);
 
         Route::prefix('admin/backups')->group(function () {

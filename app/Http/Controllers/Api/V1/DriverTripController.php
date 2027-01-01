@@ -196,8 +196,8 @@ class DriverTripController extends Controller
             $driver->last_seen_at = now();
             $driver->offline_reason = null;
             $driver->save();
-            $ably = app(\App\Services\CentrifugoService::class);
-            if ($ably->enabled()) {
+            $centrifugo = app(\App\Services\CentrifugoService::class);
+            if ($centrifugo->enabled()) {
                 $payload = [
                     'driverId' => $driver->id,
                     'name' => $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? '')),
@@ -209,8 +209,8 @@ class DriverTripController extends Controller
                     'activeTripId' => $ride->id,
                     'lastSeenAt' => now()->toISOString(),
                 ];
-                $ably->publish($ably->prefix() . ':drivers', 'availability.changed', $payload);
-                $ably->publish($ably->prefix() . ':drivers', 'trip.started', $payload);
+                $centrifugo->publish($centrifugo->prefix() . ':drivers', 'availability.changed', $payload);
+                $centrifugo->publish($centrifugo->prefix() . ':drivers', 'trip.started', $payload);
             }
         } catch (\Throwable $e) { report($e); }
 
@@ -461,7 +461,7 @@ class DriverTripController extends Controller
 
         $total = DB::table('ride_track_points')->where('ride_id', $ride->id)->count();
 
-        // One Ably message per accepted batch keeps live tracking responsive
+        // One Centrifugo message per accepted batch keeps live tracking responsive
         // without flooding the channel with every raw GPS fix.
         $this->publishTripEvent($ride, 'trip.location', [
             'rideId' => $ride->id,
@@ -745,8 +745,8 @@ class DriverTripController extends Controller
                 $driver->last_seen_at = now();
                 $driver->last_location_at = now();
                 $driver->save();
-                $ably = app(\App\Services\CentrifugoService::class);
-                if ($ably->enabled()) {
+                $centrifugo = app(\App\Services\CentrifugoService::class);
+                if ($centrifugo->enabled()) {
                     $payload = [
                         'driverId' => $driver->id,
                         'name' => $driver->name ?: trim(($driver->first_name ?? '') . ' ' . ($driver->last_name ?? '')),
@@ -758,8 +758,8 @@ class DriverTripController extends Controller
                         'activeTripId' => $hasOtherActiveTrip ? $driver->active_trip_id : null,
                         'lastSeenAt' => now()->toISOString(),
                     ];
-                    $ably->publish($ably->prefix() . ':drivers', 'availability.changed', $payload);
-                    $ably->publish($ably->prefix() . ':drivers', 'trip.completed', $payload);
+                    $centrifugo->publish($centrifugo->prefix() . ':drivers', 'availability.changed', $payload);
+                    $centrifugo->publish($centrifugo->prefix() . ':drivers', 'trip.completed', $payload);
                 }
             }
         } catch (\Throwable $e) { report($e); }
@@ -932,12 +932,12 @@ class DriverTripController extends Controller
     private function publishTripEvent(Ride $ride, string $event, array $payload): void
     {
         try {
-            $ably = app(\App\Services\CentrifugoService::class);
-            if (! $ably->enabled()) {
+            $centrifugo = app(\App\Services\CentrifugoService::class);
+            if (! $centrifugo->enabled()) {
                 return;
             }
-            $prefix = $ably->prefix();
-            $ably->publish($prefix . ':driver:' . $ride->driver_id, $event, $payload);
+            $prefix = $centrifugo->prefix();
+            $centrifugo->publish($prefix . ':driver:' . $ride->driver_id, $event, $payload);
         } catch (Throwable $e) {
             report($e);
         }

@@ -39,7 +39,7 @@ export const realtimeService = (() => {
     const clientId = tokenData.clientId || config.clientId;
     const channels = tokenData.channels || config.channels || {};
     const wsUrl = config.wsUrl;
-    const connectionToken = tokenData.connectionToken || tokenData.token;
+    const connectionToken = tokenData.connectionToken;
     const subscriptionTokens = tokenData.subscriptionTokens || {};
     if (!clientId || !channels.dispatch || !channels.drivers || !wsUrl || !connectionToken) {
       throw new Error('Centrifugo realtime configuration is incomplete.');
@@ -49,7 +49,7 @@ export const realtimeService = (() => {
       token: connectionToken,
       getToken: async () => {
         const fresh = await fetchToken();
-        return fresh.connectionToken || fresh.token;
+        return fresh.connectionToken;
       },
     });
 

@@ -264,7 +264,7 @@
     "branding": "ዋይት-ሌብል ብራንዲንግ",
     "localization": "ቋንቋ እና ክልል",
     "pricing": "የታሪፍ እና ኮሚሽን ህጎች",
-    "integrations": "ካርታ፣ Ably እና ክፍያዎች",
+    "integrations": "ካርታ፣ Centrifugo እና ክፍያዎች",
     "rbac": "ሚናዎች እና ፈቃዶች",
     "auditLogs": "የኦዲት መዝገቦች",
     "primaryColor": "ዋና ቀለም",

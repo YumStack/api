@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 
 class DriverLocationController extends Controller
 {
-    public function update(Request $request, CentrifugoService $ably): JsonResponse
+    public function update(Request $request, CentrifugoService $centrifugo): JsonResponse
     {
         /** @var Driver $driver */
         $driver = $request->attributes->get('driver');
@@ -105,9 +105,9 @@ class DriverLocationController extends Controller
             ],
         ];
 
-        if ($ably->enabled()) {
+        if ($centrifugo->enabled()) {
             try {
-                $ably->publishAsync($ably->prefix() . ':drivers', 'driver.location.updated', $payload);
+                $centrifugo->publishAsync($centrifugo->prefix() . ':drivers', 'driver.location.updated', $payload);
             } catch (\Throwable $e) {
                 report($e);
             }

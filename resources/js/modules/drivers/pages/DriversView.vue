@@ -283,7 +283,7 @@ async function startRealtime() {
     const tokenRes = await httpClient.post('/admin/realtime/token');
     const tokenData = tokenRes.data?.data || tokenRes.data || {};
     const wsUrl = cfg.wsUrl || tokenData.wsUrl;
-    const connectionToken = tokenData.connectionToken || tokenData.token;
+    const connectionToken = tokenData.connectionToken;
     const channels = tokenData.channels || cfg.channels || {};
     const channelName = channels.drivers || cfg.channels?.drivers || `${cfg.channelPrefix || 'yeha'}:drivers`;
     if (!wsUrl || !connectionToken) {
@@ -296,7 +296,7 @@ async function startRealtime() {
       getToken: async () => {
         const fresh = await httpClient.post('/admin/realtime/token');
         const d = fresh.data?.data || fresh.data || {};
-        return d.connectionToken || d.token;
+        return d.connectionToken;
       },
     });
     centrifugeClient.on('connected', () => { realtimeState.value = 'live'; });
