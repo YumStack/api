@@ -46,6 +46,7 @@
 
 <script setup>
 import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { appEnv } from '@/config/env';
 
 const props = defineProps({
   pickup: { type: Object, default: null }, // { lat, lng, name? }
@@ -144,10 +145,13 @@ async function initMap() {
       dragging: true,
     }).setView(props.center, props.zoom);
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors',
-    }).addTo(map);
+    if (appEnv.mapTileUrl) {
+      L.tileLayer(appEnv.mapTileUrl, {
+        minZoom: appEnv.mapMinZoom,
+        maxZoom: appEnv.mapMaxZoom,
+        attribution: appEnv.mapAttribution,
+      }).addTo(map);
+    }
 
     map.on('click', (e) => {
       emit('select-location', {

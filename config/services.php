@@ -78,5 +78,12 @@ return [
         ],
     ],
 
+    'map' => [
+        'tile_url' => env('MAP_TILE_URL', 'https://map.yehatransport.com/styles/basic-preview/{z}/{x}/{y}.png'),
+        'min_zoom' => (int) env('MAP_MIN_ZOOM', 8),
+        'max_zoom' => (int) env('MAP_MAX_ZOOM', 16),
+        'attribution' => env('MAP_ATTRIBUTION', '© OpenMapTiles © OpenStreetMap contributors'),
+    ],
+
 ];
 

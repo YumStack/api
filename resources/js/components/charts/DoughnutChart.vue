@@ -6,11 +6,11 @@ import { useThemeStore } from '@/stores/theme';
 
 ChartJS.register(ArcElement, Tooltip, Legend);
 
-const props = {
+const props = defineProps({
   labels: Array,
   values: Array,
   colors: Array,
-};
+});
 
 const themeStore = useThemeStore();
 

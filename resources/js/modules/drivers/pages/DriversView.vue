@@ -452,6 +452,9 @@ function openPreview(url, title = 'Document') {
   previewTitle.value = title;
   imagePreview.value = url;
 }
+function isPdf(value) {
+  return /\.pdf(?:\?|$)/i.test(String(value || ''));
+}
 function driverServiceTypes(driver) {
   return Array.isArray(driver?.serviceTypes) ? driver.serviceTypes : [];
 }
