@@ -150,17 +150,20 @@ function toggleServiceType(type) {
 }
 
 const statusOf = (d) => (d?.availability === 'on_trip' || d?.onTrip) ? 'on_trip' : (d?.availability || 'offline');
+const isApprovedDriver = (d) => (d?.verificationStatus || 'pending') === 'approved';
+const isRegistrationRequest = (d) => ['pending', 'rejected'].includes(d?.verificationStatus || 'pending');
 const filteredDrivers = computed(() => {
-  if (filterMode.value === 'online') return drivers.value.filter((d) => statusOf(d) === 'online');
-  if (filterMode.value === 'on_trip') return drivers.value.filter((d) => statusOf(d) === 'on_trip');
-  if (filterMode.value === 'offline') return drivers.value.filter((d) => statusOf(d) === 'offline' || statusOf(d) === 'busy');
+  if (filterMode.value === 'online') return drivers.value.filter((d) => isApprovedDriver(d) && statusOf(d) === 'online');
+  if (filterMode.value === 'on_trip') return drivers.value.filter((d) => isApprovedDriver(d) && statusOf(d) === 'on_trip');
+  if (filterMode.value === 'offline') return drivers.value.filter((d) => isApprovedDriver(d) && ['offline', 'busy'].includes(statusOf(d)));
   if (filterMode.value === 'pending') return drivers.value.filter((d) => d.verificationStatus === 'pending');
   if (filterMode.value === 'suspended') return drivers.value.filter((d) => d.verificationStatus === 'suspended');
   return drivers.value;
 });
-const onlineCount = computed(() => drivers.value.filter((d) => statusOf(d) === 'online').length);
-const onTripCount = computed(() => drivers.value.filter((d) => statusOf(d) === 'on_trip').length);
-const offlineCount = computed(() => drivers.value.filter((d) => ['offline','busy'].includes(statusOf(d))).length);
+const onlineCount = computed(() => drivers.value.filter((d) => isApprovedDriver(d) && statusOf(d) === 'online').length);
+const onTripCount = computed(() => drivers.value.filter((d) => isApprovedDriver(d) && statusOf(d) === 'on_trip').length);
+const offlineCount = computed(() => drivers.value.filter((d) => isApprovedDriver(d) && ['offline', 'busy'].includes(statusOf(d))).length);
+const pendingCount = computed(() => drivers.value.filter((d) => d.verificationStatus === 'pending').length);
 function getDriverLatLng(driver) {
   const candidates = [
     driver?.locationRecord,
@@ -620,7 +623,7 @@ onBeforeUnmount(() => {
               class="rounded-md px-3 py-1.5 text-xs font-semibold capitalize transition-colors"
               :class="filterMode === tab ? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-900 dark:text-white' : 'text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white'"
             >
-              {{ tab === 'all' ? t('app.all') : tab === 'on_trip' ? `On Trip (${onTripCount})` : tab === 'online' ? `Online (${onlineCount})` : tab === 'offline' ? `Offline (${offlineCount})` : t(`statuses.${tab}`) }}
+              {{ tab === 'all' ? `${t('app.all')} (${drivers.length})` : tab === 'on_trip' ? `On Trip (${onTripCount})` : tab === 'online' ? `Online (${onlineCount})` : tab === 'offline' ? `Offline (${offlineCount})` : tab === 'pending' ? `Pending (${pendingCount})` : t(`statuses.${tab}`) }}
             </button>
           </div>
           <div class="inline-flex items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold dark:border-neutral-700 dark:bg-neutral-900">
@@ -667,13 +670,21 @@ onBeforeUnmount(() => {
 
       <template #cell-availability="{ row }">
         <div class="space-y-1">
-          <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide"
+          <span
+            v-if="isRegistrationRequest(row)"
+            class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide"
+            :class="row.verificationStatus === 'rejected' ? 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'"
+          >
+            <span class="h-1.5 w-1.5 rounded-full" :class="row.verificationStatus === 'rejected' ? 'bg-red-500' : 'bg-amber-500 animate-pulse'"></span>
+            {{ row.verificationStatus === 'rejected' ? 'REJECTED (NOT ACTIVE)' : 'PENDING APPROVAL' }}
+          </span>
+          <span v-else class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide"
             :class="statusOf(row)==='online' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : statusOf(row)==='on_trip' ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'">
             <span class="h-1.5 w-1.5 rounded-full" :class="statusOf(row)==='online' ? 'bg-emerald-500 animate-pulse' : statusOf(row)==='on_trip' ? 'bg-amber-500 animate-pulse' : 'bg-neutral-500'"></span>
             {{ statusOf(row) === 'on_trip' ? (row.connectionStatus === 'disconnected' ? 'ON TRIP (Connection Lost)' : 'ON TRIP') : statusOf(row) === 'online' ? (row.connectionStatus === 'disconnected' ? 'ONLINE (Reconnecting)' : 'ONLINE') : 'OFFLINE' }}
           </span>
           <div v-if="row.activeTripId" class="text-[10px] text-neutral-500 dark:text-neutral-400">Trip: {{ row.activeTripId }}</div>
-          <div v-if="statusOf(row) === 'on_trip'" class="w-28">
+          <div v-if="!isRegistrationRequest(row) && statusOf(row) === 'on_trip'" class="w-28">
             <div class="flex items-center justify-between text-[10px] text-neutral-500 mb-0.5">
               <span>Progress</span>
               <span class="font-semibold text-neutral-700 dark:text-neutral-200">{{ row.activeTripProgressPct ?? 0 }}%</span>
