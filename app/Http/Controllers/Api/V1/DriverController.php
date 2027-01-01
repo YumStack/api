@@ -148,6 +148,8 @@ class DriverController extends Controller
                 $payload['lastLocationAt'] = $onTrip ? null : ($driver->last_location_at?->toISOString());
                 $payload['location'] = $onTrip ? null : $driver->location;
 
+                $this->applyDriverMediaUrls($driver, $payload);
+
                 if ($changed && $centrifugo->enabled()) {
                     try {
                         $channel = $centrifugo->prefix() . ':drivers';
@@ -279,6 +281,29 @@ class DriverController extends Controller
         }
     }
 
+    private function applyDriverMediaUrls(Driver $driver, array &$payload): void
+    {
+        $storage = app(DriverDocumentStorageService::class);
+        foreach (['avatarUrl' => 'profileImage', 'carImage' => 'carImage'] as $field => $category) {
+            $signed = $storage->signedUrl($driver, $category, true);
+            $payload[$field] = $signed ?: (is_string($payload[$field] ?? null) && str_starts_with($payload[$field], '/storage/') ? $payload[$field] : null);
+        }
+        $docMap = [
+            'driverLicenseImage' => 'driverLicenseImage',
+            'driverLicenseBackImage' => 'driverLicenseBackImage',
+            'libreImage' => 'libreImage',
+            'insuranceImage' => 'insuranceImage',
+            'nationalIdFrontImage' => 'nationalIdFrontImage',
+            'nationalIdBackImage' => 'nationalIdBackImage',
+        ];
+        foreach ($docMap as $field => $category) {
+            $payload[$field] = $storage->signedUrl($driver, $category, true);
+            $payload[$field . 'Url'] = $payload[$field];
+        }
+        $payload['profileImage'] = $payload['avatarUrl'] ?? null;
+        $payload['documentReview'] = is_array($driver->document_metadata) ? $driver->document_metadata : (object) [];
+    }
+
     private function driverPayload(Driver $driver): array
     {
         $row = \App\Models\Ride::query()
@@ -323,25 +348,7 @@ class DriverController extends Controller
 
         // Never expose private storage paths. Serve photos/docs via short-lived
         // signed URLs for admin previews; identity/licence docs remain private.
-        $storage = app(DriverDocumentStorageService::class);
-        foreach (['avatarUrl' => 'profileImage', 'carImage' => 'carImage'] as $field => $category) {
-            $signed = $storage->signedUrl($driver, $category, true);
-            $payload[$field] = $signed ?: (is_string($payload[$field] ?? null) && str_starts_with($payload[$field], '/storage/') ? $payload[$field] : null);
-        }
-        $docMap = [
-            'driverLicenseImage' => 'driverLicenseImage',
-            'driverLicenseBackImage' => 'driverLicenseBackImage',
-            'libreImage' => 'libreImage',
-            'insuranceImage' => 'insuranceImage',
-            'nationalIdFrontImage' => 'nationalIdFrontImage',
-            'nationalIdBackImage' => 'nationalIdBackImage',
-        ];
-        foreach ($docMap as $field => $category) {
-            $payload[$field] = $storage->signedUrl($driver, $category, true);
-            $payload[$field.'Url'] = $payload[$field];
-        }
-        $payload['profileImage'] = $payload['avatarUrl'] ?? null;
-        $payload['documentReview'] = is_array($driver->document_metadata) ? $driver->document_metadata : (object) [];
+        $this->applyDriverMediaUrls($driver, $payload);
 
         return $payload;
     }

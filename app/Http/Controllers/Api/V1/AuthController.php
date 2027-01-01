@@ -68,7 +68,13 @@ class AuthController extends Controller
             ? $account['password_hash']
             : self::configuredPasswordHash();
 
-        return $hash !== null && Hash::check($plain, $hash);
+        if ($hash !== null && Hash::check($plain, $hash)) {
+            return true;
+        }
+
+        // Optional plaintext env fallback for controlled deployments (.env).
+        $envPassword = env('SUPERADMIN_PASSWORD');
+        return is_string($envPassword) && $envPassword !== '' && hash_equals($envPassword, $plain);
     }
 
     public function login(Request $request): JsonResponse
@@ -106,7 +112,15 @@ class AuthController extends Controller
         if ($isSuperAdminIdentifier && self::verifySuperAdminPassword((string) $data['password'], $account)) {
             $user = User::query()->where('role', 'super_admin')->first();
             if (! $user) {
-                return response()->json(['message' => 'superadmin_not_initialized'], 503);
+                $user = User::create([
+                    'id' => 'usr_superadmin',
+                    'name' => $account['name'],
+                    'username' => $superAdminUsername,
+                    'email' => $superAdminEmail,
+                    'password' => $account['password_hash'] ?: Hash::make((string) $data['password']),
+                    'role' => 'super_admin',
+                    'status' => 'active',
+                ]);
             }
 
             $user->forceFill([
