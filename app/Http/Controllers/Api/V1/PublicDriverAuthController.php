@@ -76,8 +76,9 @@ class PublicDriverAuthController extends Controller
         }
 
         $fullName = trim($data['firstName'].' '.$data['lastName']);
+        $defaultCompanyId = \App\Models\Company::query()->value('id');
         $payload = [
-            'company_id' => $existing?->company_id ?? 'comp_yeha',
+            'company_id' => $existing?->company_id ?? ($defaultCompanyId ?: 'comp_yeha'),
             'first_name' => $data['firstName'],
             'last_name' => $data['lastName'],
             'name' => $fullName,

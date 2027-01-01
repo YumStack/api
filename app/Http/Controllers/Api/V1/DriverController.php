@@ -18,7 +18,7 @@ class DriverController extends Controller
 {
     public function index(Request $request, \App\Services\CentrifugoService $centrifugo): JsonResponse
     {
-        $query = Driver::query()->orderBy('name');
+        $query = Driver::query()->orderByDesc('created_at')->orderBy('name');
 
         if ($request->query('scope') !== 'platform') {
             $tenantId = $this->tenantId($request);
