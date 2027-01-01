@@ -667,7 +667,10 @@ onBeforeUnmount(() => {
             {{ row.name.slice(0, 2).toUpperCase() }}
           </div>
           <div>
-            <div class="font-bold text-neutral-950 dark:text-white">{{ row.name }}</div>
+            <div class="flex items-center gap-2">
+              <div class="font-bold text-neutral-950 dark:text-white">{{ row.name }}</div>
+              <span v-if="row.driverCode" class="rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-bold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">{{ row.driverCode }}</span>
+            </div>
             <div class="text-xs font-medium text-neutral-700 dark:text-neutral-300">{{ row.phone }}</div>
           </div>
         </div>
@@ -801,6 +804,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="grid grid-cols-2 gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Driver ID</div><div class="mt-1 font-semibold">{{ selectedDriver.driverCode || selectedDriver.id || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">First name</div><div class="mt-1 font-semibold">{{ selectedDriver.firstName || selectedDriver.name?.split(' ')?.[0] || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Last name</div><div class="mt-1 font-semibold">{{ selectedDriver.lastName || selectedDriver.name?.split(' ').slice(1).join(' ') || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Phone</div><div class="mt-1 font-semibold">{{ selectedDriver.phone || '-' }}</div></div>

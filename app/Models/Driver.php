@@ -15,6 +15,7 @@ class Driver extends Model
 
     protected $fillable = [
         'id',
+        'driver_code',
         'public_driver_id',
         'registration_id',
         'registration_token_hash',
@@ -96,6 +97,36 @@ class Driver extends Model
     ];
 
     protected $hidden = ['created_at', 'updated_at', 'password', 'api_token_hash'];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $driver): void {
+            if (! empty($driver->driver_code)) {
+                return;
+            }
+            if (! \Illuminate\Support\Facades\Schema::hasColumn('drivers', 'driver_code')) {
+                return;
+            }
+
+            $max = 0;
+            $codes = static::query()
+                ->whereNotNull('driver_code')
+                ->pluck('driver_code');
+
+            foreach ($codes as $code) {
+                if (is_string($code) && preg_match('/^Yeha-(\d+)$/', $code, $m)) {
+                    $max = max($max, (int) $m[1]);
+                }
+            }
+
+            do {
+                $max++;
+                $candidate = 'Yeha-' . str_pad((string) $max, 4, '0', STR_PAD_LEFT);
+            } while (static::query()->where('driver_code', $candidate)->exists());
+
+            $driver->driver_code = $candidate;
+        });
+    }
 
     public function company(): BelongsTo
     {
