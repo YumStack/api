@@ -117,6 +117,46 @@ export const settingsService = {
     });
   },
 
+  async getDriverMapSettings() {
+    const { data } = await httpClient.get('/settings/driver-map');
+    return data;
+  },
+
+  async updateDriverMapSettings(payload) {
+    const { data } = await httpClient.put('/settings/driver-map', payload);
+    return data;
+  },
+
+  async getMapSecuritySettings() {
+    const { data } = await httpClient.get('/settings/map-security');
+    return data;
+  },
+
+  async updateMapSecuritySettings(payload) {
+    const { data } = await httpClient.put('/settings/map-security', payload);
+    return data;
+  },
+
+  async getMapSecurityStats(hours = 24) {
+    const { data } = await httpClient.get('/settings/map-security/stats', { params: { hours } });
+    return data;
+  },
+
+  async revokeMapSubject(subject) {
+    const { data } = await httpClient.post('/settings/map-security/revoke', { subject });
+    return data;
+  },
+
+  async restoreMapSubject(subject) {
+    const { data } = await httpClient.post('/settings/map-security/restore', { subject });
+    return data;
+  },
+
+  async rotateMapTokenEpoch() {
+    const { data } = await httpClient.post('/settings/map-security/rotate-epoch');
+    return data;
+  },
+
   async getAppUpdateSettings() {
     const { data } = await httpClient.get('/settings/app-update');
     return data.android || data;

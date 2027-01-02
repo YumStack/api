@@ -26,6 +26,8 @@ class PublishCentrifugoEvent implements ShouldQueue
 
     public function handle(CentrifugoService $centrifugo): void
     {
-        $centrifugo->publish($this->channel, $this->name, $this->data);
+        if (! $centrifugo->publishRaw($this->channel, $this->name, $this->data)) {
+            throw new \RuntimeException('Centrifugo publish failed for ' . $this->name);
+        }
     }
 }

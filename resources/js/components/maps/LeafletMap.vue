@@ -47,6 +47,7 @@
 <script setup>
 import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { appEnv } from '@/config/env';
+import { fetchMapToken, withMapToken } from '@/services/mapToken';
 
 const props = defineProps({
   pickup: { type: Object, default: null }, // { lat, lng, name? }
@@ -73,6 +74,8 @@ let routeLine = null;
 let driverMarkers = new Map();
 let resizeObserver = null;
 let lastRouteKey = '';
+let tileLayer = null;
+let lastTokenRetryAt = 0;
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -133,6 +136,7 @@ async function initMap() {
       routeLine = null;
       driverMarkers.clear();
       lastRouteKey = '';
+      tileLayer = null;
     }
 
     map = L.map(mapContainer.value, {
@@ -145,13 +149,7 @@ async function initMap() {
       dragging: true,
     }).setView(props.center, props.zoom);
 
-    if (appEnv.mapTileUrl) {
-      L.tileLayer(appEnv.mapTileUrl, {
-        minZoom: appEnv.mapMinZoom,
-        maxZoom: appEnv.mapMaxZoom,
-        attribution: appEnv.mapAttribution,
-      }).addTo(map);
-    }
+    await applyTileLayer(L);
 
     map.on('click', (e) => {
       emit('select-location', {
@@ -175,6 +173,33 @@ async function initMap() {
   } catch (err) {
     loading.value = false;
     loadError.value = err?.message || 'Unable to initialize map.';
+  }
+}
+
+async function applyTileLayer(L, forceToken = false) {
+  if (!map || !appEnv.mapTileUrl) return;
+  try {
+    if (forceToken) await fetchMapToken(true);
+    const url = await withMapToken(appEnv.mapTileUrl);
+    if (!map) return;
+    const options = {
+      minZoom: appEnv.mapMinZoom,
+      maxZoom: appEnv.mapMaxZoom,
+      attribution: appEnv.mapAttribution,
+    };
+    if (tileLayer) {
+      tileLayer.setUrl(url);
+    } else {
+      tileLayer = L.tileLayer(url, options).addTo(map);
+      tileLayer.on('tileerror', () => {
+        const now = Date.now();
+        if (forceToken || now - lastTokenRetryAt < 30_000) return;
+        lastTokenRetryAt = now;
+        void applyTileLayer(window.L, true);
+      });
+    }
+  } catch {
+    // Keep the last working tile layer; the next retry refreshes the token.
   }
 }
 
@@ -411,6 +436,7 @@ onUnmounted(() => {
   if (map) {
     map.remove();
     map = null;
+    tileLayer = null;
   }
 });
 </script>

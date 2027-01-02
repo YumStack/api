@@ -52,6 +52,9 @@ return [
         'token_ttl_seconds' => (int) env('CENTRIFUGO_TOKEN_TTL_SECONDS', 3600),
         'heartbeat_interval_seconds' => (int) env('CENTRIFUGO_HEARTBEAT_INTERVAL_SECONDS', 45),
         'stale_timeout_seconds' => (int) env('CENTRIFUGO_STALE_TIMEOUT_SECONDS', 180),
+        // Happy path publishes synchronously (low latency); failed publishes
+        // are retried by the existing queue worker with bounded backoff.
+        'publish_retry' => (bool) env('CENTRIFUGO_PUBLISH_RETRY', true),
     ],
 
     'dispatch' => [

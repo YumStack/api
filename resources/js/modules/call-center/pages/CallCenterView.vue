@@ -105,6 +105,33 @@ let dispatchOfferTickTimer = null;
 
 const dispatchOffers = ref([]);
 const dispatchOfferNow = ref(Date.now());
+const dispatchCancelReason = ref('');
+const dispatchTimeoutSeconds = ref(60);
+
+const dispatchDeliverySummary = computed(() => {
+  const offers = dispatchOffers.value || [];
+  const count = (s) => offers.filter((o) => String(o?.status || '').toLowerCase() === s).length;
+  return {
+    total: offers.length,
+    pending: count('pending'),
+    accepted: count('accepted'),
+    rejected: count('rejected'),
+    expired: count('expired'),
+    cancelled: count('cancelled'),
+  };
+});
+
+const dispatchLatestOfferReason = computed(() => {
+  const offers = (dispatchOffers.value || []).slice().sort((a, b) => {
+    const at = Date.parse(a?.respondedAt || a?.sentAt || '') || 0;
+    const bt = Date.parse(b?.respondedAt || b?.sentAt || '') || 0;
+    return bt - at;
+  });
+  for (const offer of offers) {
+    if (offer?.reason) return String(offer.reason);
+  }
+  return '';
+});
 
 const dispatchEligibleDrivers = computed(() =>
   dispatchDrivers.value.filter((d) => d.canReceiveDispatch !== false && d.walletEligible !== false)
@@ -137,6 +164,9 @@ const showAllRecentBookings = ref(false);
 let pollTimer = null;
 let unsubPresence = null;
 let unsubDispatch = null;
+let unsubRealtimeConnected = null;
+let unsubRealtimeDisconnected = null;
+const lastSyncAt = ref(null);
 
 function newRequestId() {
   return `cc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -494,8 +524,12 @@ async function pollDispatchStatus() {
     const res = await callCenterService.dispatchStatus(dispatchRide.value.id);
     const ride = res?.data || res?.ride || null;
     if (Array.isArray(res?.offers)) dispatchOffers.value = res.offers;
+    if (res?.cancelReason) dispatchCancelReason.value = res.cancelReason;
+    if (res?.timeoutSeconds) dispatchTimeoutSeconds.value = Number(res.timeoutSeconds);
+    if (res?.lastSyncAt) lastSyncAt.value = res.lastSyncAt;
     if (ride) {
       dispatchRide.value = { ...dispatchRide.value, ...ride };
+      if (ride.cancelReason) dispatchCancelReason.value = ride.cancelReason;
       dispatchStatusValue.value = ride.status || dispatchStatusValue.value;
       if (ride.status === 'accepted' || ride.status === 'driver_assigned') {
         const known = dispatchDrivers.value.find((d) => String(d.id) === String(ride.driverId || ride.driver?.id || ''));
@@ -542,6 +576,8 @@ async function openDispatchDialog(ride) {
   dispatchError.value = '';
   dispatchOffers.value = [];
   dispatchOfferNow.value = Date.now();
+  dispatchCancelReason.value = '';
+  dispatchTimeoutSeconds.value = 60;
   dispatchStatusValue.value = ride?.status || 'pending';
   dispatchRadius.value = 'all';
   acceptedDialogKeepOpen.value = false;
@@ -1008,14 +1044,28 @@ onMounted(async () => {
     }
   });
 
-  unsubDispatch = realtimeService.on('dispatch:update', () => {
-    loadDrivers();
-    loadRecentRides();
-    if (dispatchDialogOpen.value && dispatchRide.value?.id) {
-      pollDispatchStatus();
-      loadNearbyDrivers();
+  const syncDispatchUi = async (eventPayload = null) => {
+    const name = eventPayload?.name || '';
+    const data = eventPayload?.data || {};
+    const rideId = data?.rideId || data?.requestId || null;
+    const currentRideId = dispatchRide.value?.id || null;
+    const shouldRefreshLists = !rideId || !currentRideId || String(rideId) === String(currentRideId);
+
+    if (shouldRefreshLists) {
+      await Promise.allSettled([loadDrivers(), loadRecentRides()]);
     }
+    if (dispatchDialogOpen.value && currentRideId && (!rideId || String(rideId) === String(currentRideId))) {
+      await Promise.allSettled([pollDispatchStatus(), loadNearbyDrivers()]);
+    }
+    lastSyncAt.value = new Date().toISOString();
+  };
+
+  unsubDispatch = realtimeService.on('dispatch:update', (evt) => { void syncDispatchUi(evt); });
+  unsubRealtimeConnected = realtimeService.on('realtime:connected', () => {
+    realtimeConnected.value = true;
+    void syncDispatchUi({ name: 'realtime.connected', data: {} });
   });
+  unsubRealtimeDisconnected = realtimeService.on('realtime:disconnected', () => { realtimeConnected.value = false; });
 
   pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible') {
@@ -1034,6 +1084,8 @@ onBeforeUnmount(() => {
   stopDispatchOfferTick();
   unsubPresence?.();
   unsubDispatch?.();
+  unsubRealtimeConnected?.();
+  unsubRealtimeDisconnected?.();
   document.removeEventListener('mousedown', onDocumentMouseDown);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
 });
@@ -1089,6 +1141,9 @@ onBeforeUnmount(() => {
           <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loadingFleet }" />
           <span class="hidden sm:inline">{{ realtimeConnected ? 'Live' : 'Refresh' }}</span>
         </button>
+        <span class="hidden text-[11px] text-neutral-500 xl:inline dark:text-neutral-400" title="Last authoritative Laravel sync">
+          Sync: {{ lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString() : '-' }}
+        </span>
       </div>
     </div>
 
@@ -1691,6 +1746,20 @@ onBeforeUnmount(() => {
               <p class="text-xs font-semibold text-neutral-500 dark:text-neutral-400">Booking status</p>
               <p class="mt-1 text-lg font-bold text-neutral-950 dark:text-white capitalize">{{ dispatchStatusValue || 'pending' }}</p>
               <p class="mt-2 text-xs text-neutral-600 dark:text-neutral-400">Requests go to selected drivers in real time. When one accepts, all others are cancelled automatically.</p>
+            </div>
+
+            <div class="mt-4 rounded-xl border border-neutral-200 bg-white p-4 text-xs dark:border-neutral-800 dark:bg-neutral-950/40" aria-label="Dispatch lifecycle details">
+              <p class="text-xs font-semibold text-neutral-500 dark:text-neutral-400">Dispatch telemetry</p>
+              <dl class="mt-2 space-y-1.5 text-neutral-700 dark:text-neutral-300">
+                <div class="flex justify-between gap-2"><dt>Request ID</dt><dd class="font-mono font-semibold text-neutral-950 dark:text-white">{{ dispatchRide?.reference || dispatchRide?.id || '-' }}</dd></div>
+                <div class="flex justify-between gap-2"><dt>Created</dt><dd>{{ formatRideTime(dispatchRide?.createdAt) }}</dd></div>
+                <div class="flex justify-between gap-2"><dt>Accepted by</dt><dd class="font-semibold">{{ dispatchAccepted?.name || dispatchRide?.driverName || dispatchRide?.driver?.name || '-' }}</dd></div>
+                <div class="flex justify-between gap-2"><dt>Driver availability</dt><dd>{{ dispatchAccepted ? 'On trip' : (dispatchStatusValue === 'cancelled' ? 'Cancelled' : 'Online / searching') }}</dd></div>
+                <div class="flex justify-between gap-2"><dt>Delivery status</dt><dd>{{ dispatchDeliverySummary.total ? `${dispatchDeliverySummary.total} sent · ${dispatchDeliverySummary.pending} pending · ${dispatchDeliverySummary.accepted} accepted · ${dispatchDeliverySummary.rejected} rejected · ${dispatchDeliverySummary.expired} expired · ${dispatchDeliverySummary.cancelled} cancelled` : 'Not sent' }}</dd></div>
+                <div class="flex justify-between gap-2"><dt>Offer timeout</dt><dd>{{ dispatchTimeoutSeconds || 60 }}s</dd></div>
+                <div class="flex justify-between gap-2"><dt>Cancellation reason</dt><dd>{{ dispatchCancelReason || dispatchRide?.cancelReason || dispatchLatestOfferReason || '-' }}</dd></div>
+                <div class="flex justify-between gap-2"><dt>Last Laravel sync</dt><dd>{{ lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString() : '-' }}</dd></div>
+              </dl>
             </div>
 
             <div class="mt-4 space-y-2">

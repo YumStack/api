@@ -219,24 +219,44 @@ class DispatchController extends Controller
 
             $freshRide = $lockedRide->fresh();
 
-            DB::afterCommit(function () use ($centrifugo, $created, $expiredDriverIds, $drivers, $freshRide, $now, $expirySeconds) {
+            DB::afterCommit(function () use ($centrifugo, $created, $expiredDriverIds, $freshRide, $now, $expirySeconds) {
+                $dispatchEventId = (string) Str::uuid();
                 foreach ($created as $entry) {
                     $payload = $this->rideOfferPayload($freshRide, $entry['driver'], $entry['offer'], $expirySeconds);
-                    $this->publishToDriver($centrifugo, $entry['offer']->driver_id, 'trip.requested', $payload);
+                    $payload['eventId'] = (string) Str::uuid();
+                    $payload['idempotencyKey'] = 'request.sent:' . $freshRide->id . ':' . $entry['offer']->driver_id . ':' . $entry['offer']->id;
+                    $payload['requestId'] = $freshRide->id;
+                    $payload['offerId'] = $entry['offer']->id;
+                    $this->publishDispatchLifecycle(
+                        $centrifugo,
+                        'request.sent',
+                        $payload,
+                        (string) $entry['offer']->driver_id,
+                        ['trip.requested'],
+                        [] // avoid duplicate dashboard fanout per driver; summary below
+                    );
                     $this->sendTripRequestPush($entry['driver'], $freshRide, $entry['offer'], $expirySeconds);
                 }
                 foreach (array_unique($expiredDriverIds) as $driverId) {
                     $this->notifyUnavailable($centrifugo, (string) $driverId, $freshRide->id, 'EXPIRED', $now);
                 }
 
-                $this->publishDrivers($centrifugo, 'dispatch.update', [
+                $summary = [
+                    'eventId' => $dispatchEventId,
+                    'idempotencyKey' => 'request.created:' . $freshRide->id . ':' . $dispatchEventId,
                     'rideId' => $freshRide->id,
+                    'requestId' => $freshRide->id,
+                    'reference' => $freshRide->reference,
                     'status' => $freshRide->status,
                     'sentCount' => count($created),
+                    'targetDriverIds' => array_values(array_map(fn ($e) => $e['offer']->driver_id, $created)),
                     'timeoutSeconds' => $expirySeconds,
                     'timestamp' => $now->toISOString(),
-                ]);
+                ];
+                $this->publishDispatchLifecycle($centrifugo, 'request.created', $summary, null, [], ['dispatch.update']);
                 $this->publishDrivers($centrifugo, 'ride.status', [
+                    'eventId' => (string) Str::uuid(),
+                    'idempotencyKey' => 'ride.status:' . $freshRide->id . ':' . $freshRide->status . ':' . $now->toISOString(),
                     'rideId' => $freshRide->id,
                     'reference' => $freshRide->reference,
                     'status' => $freshRide->status,
@@ -272,9 +292,14 @@ class DispatchController extends Controller
         }
 
         $ride = Ride::findOrFail($rideId);
+        $rideMeta = is_array($ride->meta) ? $ride->meta : [];
+
         return response()->json([
             'data' => $ride->toApiArray(),
             'offers' => $this->offersForRide($rideId),
+            'cancelReason' => $ride->cancel_reason ?? ($rideMeta['dispatch_cancel_reason'] ?? null),
+            'timeoutSeconds' => (int) config('services.dispatch.offer_expiry_seconds', 60),
+            'lastSyncAt' => $now->toISOString(),
         ]);
     }
 
@@ -477,13 +502,44 @@ class DispatchController extends Controller
             $ride->save();
             $freshRide = $ride->fresh();
 
-            DB::afterCommit(function () use ($centrifugo, $driverIds, $freshRide, $now) {
+            $cancelReason = trim((string) ($data['reason'] ?? 'Cancelled by call center'));
+            if ($cancelReason === '') $cancelReason = 'Cancelled by call center';
+            DB::afterCommit(function () use ($centrifugo, $driverIds, $freshRide, $now, $cancelReason) {
                 foreach (array_unique($driverIds) as $driverId) {
-                    $this->notifyUnavailable($centrifugo, (string) $driverId, $freshRide->id, 'CANCELLED', $now);
+                    $driverPayload = [
+                        'eventId' => (string) Str::uuid(),
+                        'idempotencyKey' => 'request.cancelled_by_call_center:' . $freshRide->id . ':' . $driverId,
+                        'requestId' => $freshRide->id,
+                        'rideId' => $freshRide->id,
+                        'driverId' => (string) $driverId,
+                        'status' => 'cancelled',
+                        'reason' => $cancelReason,
+                        'timestamp' => $now->toISOString(),
+                    ];
+                    $this->publishDispatchLifecycle(
+                        $centrifugo,
+                        'request.cancelled_by_call_center',
+                        $driverPayload,
+                        (string) $driverId,
+                        ['trip.cancelled', 'ride.unavailable'],
+                        []
+                    );
+                    $this->sendTripCancelledPush((string) $driverId, $freshRide->id, 'CANCELLED');
                 }
-                $payload = ['rideId' => $freshRide->id, 'status' => 'cancelled', 'reason' => 'CANCELLED', 'timestamp' => $now->toISOString()];
-                $this->publishDrivers($centrifugo, 'dispatch.update', $payload);
+                $payload = [
+                    'eventId' => (string) Str::uuid(),
+                    'idempotencyKey' => 'request.cancelled_by_call_center:' . $freshRide->id . ':dashboard',
+                    'requestId' => $freshRide->id,
+                    'rideId' => $freshRide->id,
+                    'status' => 'cancelled',
+                    'reason' => $cancelReason,
+                    'driverIds' => array_values(array_unique($driverIds)),
+                    'timestamp' => $now->toISOString(),
+                ];
+                $this->publishDispatchLifecycle($centrifugo, 'request.cancelled_by_call_center', $payload, null, [], ['dispatch.update']);
                 $this->publishDrivers($centrifugo, 'ride.status', [
+                    'eventId' => (string) Str::uuid(),
+                    'idempotencyKey' => 'ride.status:' . $freshRide->id . ':cancelled:' . $now->toISOString(),
                     'rideId' => $freshRide->id,
                     'reference' => $freshRide->reference,
                     'status' => 'cancelled',
@@ -687,7 +743,11 @@ class DispatchController extends Controller
                 $otherDriverIds, $expiredDriverIds, $now
             ) {
                 $payload = [
+                    'eventId' => (string) Str::uuid(),
+                    'idempotencyKey' => 'request.accepted:' . $freshRide->id . ':' . $winnerId,
+                    'requestId' => $freshRide->id,
                     'rideId' => $freshRide->id,
+                    'offerId' => null,
                     'status' => $freshRide->status,
                     'driverId' => $winnerId,
                     'driver' => [
@@ -703,7 +763,15 @@ class DispatchController extends Controller
                     'timestamp' => $now->toISOString(),
                 ];
 
-                $this->publishToDriver($centrifugo, (string) $winnerId, 'trip.assigned', $payload);
+                $this->publishDispatchLifecycle(
+                    $centrifugo,
+                    'request.accepted',
+                    $payload,
+                    (string) $winnerId,
+                    ['trip.assigned'],
+                    ['dispatch.update']
+                );
+
                 foreach (array_unique($otherDriverIds) as $otherId) {
                     $this->notifyUnavailable($centrifugo, (string) $otherId, $freshRide->id, 'RIDE_TAKEN', $now);
                 }
@@ -713,6 +781,7 @@ class DispatchController extends Controller
                 }
 
                 $this->publishDrivers($centrifugo, 'availability.changed', [
+                    'eventId' => (string) Str::uuid(),
                     'driverId' => $winnerId,
                     'name' => $winnerName,
                     'availability' => 'on_trip',
@@ -721,8 +790,9 @@ class DispatchController extends Controller
                     'activeTripId' => $freshRide->id,
                     'lastSeenAt' => $now->toISOString(),
                 ]);
-                $this->publishDrivers($centrifugo, 'dispatch.update', $payload);
                 $this->publishDrivers($centrifugo, 'ride.status', [
+                    'eventId' => (string) Str::uuid(),
+                    'idempotencyKey' => 'ride.status:' . $freshRide->id . ':accepted',
                     'rideId' => $freshRide->id,
                     'reference' => $freshRide->reference,
                     'status' => $freshRide->status,
@@ -752,8 +822,10 @@ class DispatchController extends Controller
         $now = now();
         $expired = false;
         $cancelled = false;
+        $finalStatus = 'rejected';
+        $reason = $data['reason'] ?? null;
 
-        DB::transaction(function () use ($rideId, $driver, $data, $now, &$expired, &$cancelled) {
+        DB::transaction(function () use ($rideId, $driver, $data, $now, &$expired, &$cancelled, &$finalStatus, &$reason) {
             $ride = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
             $offer = RideDispatchOffer::where('ride_id', $rideId)
                 ->where('driver_id', $driver->id)
@@ -763,48 +835,72 @@ class DispatchController extends Controller
                 return;
             }
             if ($offer->status !== 'pending') {
+                $finalStatus = (string) $offer->status;
                 return;
             }
-            if (($offer->expires_at && $offer->expires_at->lte($now)) || !$offer->expires_at) {
+            if ($offer->expires_at && $offer->expires_at->lte($now)) {
                 $offer->status = 'expired';
                 $offer->responded_at = $now;
                 $offer->save();
                 $expired = true;
+                $finalStatus = 'expired';
                 return;
             }
             if (in_array($ride->status, self::TERMINAL_RIDE_STATUSES, true) || ($ride->driver_id && $ride->driver_id !== $driver->id)) {
                 $offer->status = 'cancelled';
                 $offer->responded_at = $now;
                 $offer->save();
+                $finalStatus = 'cancelled';
                 return;
             }
-            $offer->status = 'rejected';
+            $reason = $data['reason'] ?? null;
+            $isDriverCancel = in_array((string) $reason, ['driver_cancelled', 'cancelled_by_driver', 'driver_cancel'], true);
+            $offer->status = $isDriverCancel ? 'cancelled' : 'rejected';
             $offer->responded_at = $now;
             $meta = is_array($offer->meta) ? $offer->meta : [];
-            $meta['reject_reason'] = $data['reason'] ?? null;
+            $meta['reject_reason'] = $reason;
+            $meta['cancelled_by'] = $isDriverCancel ? 'driver' : null;
             $offer->meta = $meta;
             $offer->save();
+            $finalStatus = $isDriverCancel ? 'cancelled_by_driver' : 'rejected';
 
             $cancelled = self::cancelUnansweredRides(Ride::where('id', $rideId), $now) !== [];
         });
 
         $expiredRideId = $expired ? $rideId : null;
-        DB::afterCommit(function () use ($centrifugo, $rideId, $driver, $expiredRideId, $cancelled, $now) {
-            $this->publishDrivers($centrifugo, 'dispatch.update', [
+        DB::afterCommit(function () use ($centrifugo, $rideId, $driver, $expiredRideId, $cancelled, $now, $finalStatus, $reason) {
+            $canonical = match ($finalStatus) {
+                'expired' => 'request.expired',
+                'cancelled_by_driver' => 'request.cancelled_by_driver',
+                'cancelled' => 'request.cancelled_by_driver',
+                default => 'request.rejected',
+            };
+            $payload = [
+                'eventId' => (string) Str::uuid(),
+                'idempotencyKey' => $canonical . ':' . $rideId . ':' . $driver->id,
+                'requestId' => $rideId,
                 'rideId' => $rideId,
                 'driverId' => $driver->id,
-                'status' => 'rejected',
+                'status' => $finalStatus,
+                'reason' => $reason,
                 'timestamp' => $now->toISOString(),
-            ]);
-            if ($expiredRideId !== null) {
-                $this->notifyUnavailable($centrifugo, (string) $driver->id, $expiredRideId, 'EXPIRED', $now);
-            }
+            ];
+
+            $this->publishDispatchLifecycle(
+                $centrifugo,
+                $canonical,
+                $payload,
+                (string) $driver->id,
+                $expiredRideId !== null ? ['ride.unavailable'] : ['ride.unavailable'],
+                ['dispatch.update']
+            );
+
             if ($cancelled) {
                 $this->publishCancelledStatus($centrifugo, $rideId, $now);
             }
         });
 
-        return response()->json(['ok' => true]);
+        return response()->json(['ok' => true, 'status' => $finalStatus]);
     }
 
     /**
@@ -909,13 +1005,22 @@ class DispatchController extends Controller
         if ($driverId === '' || $rideId === '') return;
         $now = $now ?: now();
         $payload = [
+            'eventId' => (string) Str::uuid(),
+            'idempotencyKey' => 'request.driver_unavailable:' . $rideId . ':' . $driverId . ':' . $reason,
+            'requestId' => $rideId,
             'rideId' => $rideId,
             'status' => $reason === 'RIDE_TAKEN' ? 'assigned_to_other_driver' : strtolower($reason),
             'reason' => $reason,
             'timestamp' => $now->toISOString(),
         ];
-        $this->publishToDriver($centrifugo, $driverId, 'ride.unavailable', $payload);
-        $this->publishToDriver($centrifugo, $driverId, 'trip.cancelled', $payload);
+        $this->publishDispatchLifecycle(
+            $centrifugo,
+            'request.driver_unavailable',
+            $payload,
+            $driverId,
+            ['ride.unavailable', 'trip.cancelled'],
+            []
+        );
         $this->sendTripCancelledPush($driverId, $rideId, $reason);
     }
 
@@ -924,16 +1029,21 @@ class DispatchController extends Controller
         return RideDispatchOffer::where('ride_id', $rideId)
             ->orderByDesc('sent_at')
             ->get()
-            ->map(fn (RideDispatchOffer $o) => [
-                'id' => $o->id,
-                'rideId' => $o->ride_id,
-                'driverId' => $o->driver_id,
-                'status' => $o->status,
-                'sentAt' => optional($o->sent_at)->toISOString(),
-                'respondedAt' => optional($o->responded_at)->toISOString(),
-                'expiresAt' => optional($o->expires_at)->toISOString(),
-                'timeoutSeconds' => $this->offerTimeoutSeconds($o),
-            ])->values();
+            ->map(function (RideDispatchOffer $o) {
+                $meta = is_array($o->meta) ? $o->meta : [];
+                return [
+                    'id' => $o->id,
+                    'rideId' => $o->ride_id,
+                    'driverId' => $o->driver_id,
+                    'status' => $o->status,
+                    'reason' => $meta['reject_reason'] ?? ($meta['cancel_reason'] ?? null),
+                    'cancelledBy' => $meta['cancelled_by'] ?? null,
+                    'sentAt' => optional($o->sent_at)->toISOString(),
+                    'respondedAt' => optional($o->responded_at)->toISOString(),
+                    'expiresAt' => optional($o->expires_at)->toISOString(),
+                    'timeoutSeconds' => $this->offerTimeoutSeconds($o),
+                ];
+            })->values();
     }
 
     /** Authoritative offer window (seconds) for polling clients. */
@@ -1173,9 +1283,9 @@ class DispatchController extends Controller
 
     private function publishToDriver(CentrifugoService $centrifugo, string $driverId, string $event, array $payload): void
     {
-        if (!$centrifugo->enabled()) return;
+        if (!$centrifugo->enabled() || $driverId === '') return;
         try {
-            $centrifugo->publish($centrifugo->prefix() . ':driver:' . $driverId, $event, $payload);
+            $centrifugo->publishAfterCommit($centrifugo->prefix() . ':driver:' . $driverId, $event, $payload, false);
         } catch (\Throwable $e) {
             report($e);
         }
@@ -1185,9 +1295,47 @@ class DispatchController extends Controller
     {
         if (!$centrifugo->enabled()) return;
         try {
-            $centrifugo->publish($centrifugo->prefix() . ':drivers', $event, $payload);
+            $centrifugo->publishAfterCommit($centrifugo->prefix() . ':drivers', $event, $payload, false);
         } catch (\Throwable $e) {
             report($e);
+        }
+    }
+
+    /**
+     * Canonical dispatch lifecycle events plus legacy aliases for backward compatibility.
+     * - Driver app (existing): trip.requested / trip.assigned / trip.cancelled / ride.unavailable
+     * - Call center/admin (existing): dispatch.update / ride.status
+     * - New canonical: request.*
+     */
+    private function publishDispatchLifecycle(
+        CentrifugoService $centrifugo,
+        string $canonicalEvent,
+        array $payload,
+        ?string $driverId = null,
+        array $legacyDriverEvents = [],
+        array $legacyDashboardEvents = ['dispatch.update']
+    ): void {
+        $payload = array_merge([
+            'eventId' => (string) Str::uuid(),
+            'event' => $canonicalEvent,
+            'occurredAt' => now()->toISOString(),
+        ], $payload);
+
+        if ($driverId) {
+            $this->publishToDriver($centrifugo, $driverId, $canonicalEvent, $payload);
+            foreach (array_unique($legacyDriverEvents) as $legacy) {
+                if ($legacy && $legacy !== $canonicalEvent) {
+                    $this->publishToDriver($centrifugo, $driverId, $legacy, $payload);
+                }
+            }
+        }
+
+        // Empty dashboard alias list means the event is targeted at the driver only.
+        if ($legacyDashboardEvents !== []) {
+            foreach (array_unique(array_merge([$canonicalEvent], $legacyDashboardEvents)) as $event) {
+                if ($event === '') continue;
+                $this->publishDrivers($centrifugo, $event, $payload);
+            }
         }
     }
 }

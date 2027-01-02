@@ -424,6 +424,116 @@ class DispatchAcceptanceTest extends TestCase
             ->assertJsonPath('data.driverId', $d->id)
             ->assertJsonPath('data.status', 'accepted');
     }
+
+    public function test_dispatch_emits_canonical_events_with_legacy_aliases_after_commit(): void
+    {
+        $this->seedCompany();
+        $ride = $this->book();
+        $d1 = $this->driver('canon-1', [
+            'last_location_at' => now(),
+            'location' => ['lat' => 13.4967, 'lng' => 39.4753],
+        ]);
+        $d2 = $this->driver('canon-2', [
+            'last_location_at' => now(),
+            'location' => ['lat' => 13.4970, 'lng' => 39.4753],
+        ]);
+
+        $this->centrifugo->messages = [];
+        $this->postJson("/api/v1/rides/{$ride->id}/dispatch", [])->assertOk();
+
+        $created = $this->messagesNamed('request.created');
+        $sent = $this->messagesNamed('request.sent');
+        $legacy = $this->messagesNamed('trip.requested');
+        $this->assertCount(1, $created);
+        $this->assertCount(2, $sent);
+        $this->assertCount(2, $legacy);
+        $this->assertSame('yeha:drivers', $created[0]['channel']);
+        $this->assertSame(2, $created[0]['payload']['sentCount'] ?? 0);
+        foreach (array_merge($created, $sent, $legacy) as $message) {
+            $this->assertSame(0, $message['transactionLevel'], 'Events must be published after commit.');
+            $payload = $message['payload'];
+            $this->assertNotEmpty($payload['eventId'] ?? null);
+            $this->assertNotEmpty($payload['idempotencyKey'] ?? null);
+        }
+    }
+
+    public function test_reject_cancel_expire_and_unavailable_emit_canonical_lifecycle_events(): void
+    {
+        $this->seedCompany();
+        $ride = $this->book();
+        $d1 = $this->driver('life-reject');
+        $d2 = $this->driver('life-cancel');
+        $this->offer($ride, $d1);
+        $this->offer($ride, $d2);
+
+        $this->centrifugo->messages = [];
+        $this->withToken('life-reject')
+            ->postJson("/api/v1/driver/dispatch/offers/{$ride->id}/reject", ['reason' => 'busy'])
+            ->assertOk();
+        $rejected = $this->messagesNamed('request.rejected');
+        $this->assertSame(2, count($rejected), 'Rejection publishes to driver and dashboard.');
+        $this->assertSame('yeha:driver:' . $d1->id, $rejected[0]['channel']);
+        $this->assertSame('yeha:drivers', $rejected[1]['channel']);
+        $this->assertSame($rejected[0]['payload']['eventId'], $rejected[1]['payload']['eventId']);
+        $this->assertCount(1, $this->messagesNamed('ride.unavailable'));
+
+        $this->centrifugo->messages = [];
+        $this->postJson("/api/v1/rides/{$ride->id}/cancel-dispatch", ['reason' => 'Passenger cancelled'])
+            ->assertOk();
+        $cancel = $this->messagesNamed('request.cancelled_by_call_center');
+        $this->assertGreaterThanOrEqual(2, count($cancel));
+        $this->assertSame('Passenger cancelled', $cancel[0]['payload']['reason']);
+        $this->assertCount(1, $this->messagesNamed('trip.cancelled'));
+
+        // Expired offer rejection emits canonical request.expired.
+        $expiredRide = $this->book(['clientRequestId' => 'cr-exp', 'phone' => '0922222222']);
+        $d3 = $this->driver('life-expired');
+        $this->offer($expiredRide, $d3, now()->subSecond());
+        $this->centrifugo->messages = [];
+        $this->withToken('life-expired')
+            ->postJson("/api/v1/driver/dispatch/offers/{$expiredRide->id}/reject", [])
+            ->assertOk();
+        $this->assertCount(2, $this->messagesNamed('request.expired'), 'Expiry publishes to driver and dashboard.');
+
+        // Driver cancellation emits canonical request.cancelled_by_driver.
+        $driverCancelRide = $this->book(['clientRequestId' => 'cr-dcancel', 'phone' => '0933333333']);
+        $d4 = $this->driver('life-driver-cancel');
+        $this->offer($driverCancelRide, $d4);
+        $this->centrifugo->messages = [];
+        $this->withToken('life-driver-cancel')
+            ->postJson("/api/v1/driver/dispatch/offers/{$driverCancelRide->id}/reject", ['reason' => 'driver_cancelled'])
+            ->assertOk();
+        $this->assertCount(2, $this->messagesNamed('request.cancelled_by_driver'), 'Driver cancel publishes to driver and dashboard.');
+
+        // Acceptance losers get canonical request.driver_unavailable + legacy aliases.
+        $raceRide = $this->book(['clientRequestId' => 'cr-race', 'phone' => '0944444444']);
+        $winner = $this->driver('life-win');
+        $loser = $this->driver('life-lose');
+        $this->offer($raceRide, $winner);
+        $this->offer($raceRide, $loser);
+        $this->centrifugo->messages = [];
+        $this->accept('life-win', $raceRide->id)->assertOk();
+
+        $this->assertCount(2, $this->messagesNamed('request.accepted'), 'Acceptance publishes to winner and dashboard.');
+        $this->assertCount(1, $this->messagesNamed('trip.assigned'));
+        $unavailable = $this->messagesNamed('request.driver_unavailable');
+        $this->assertCount(1, $unavailable);
+        $this->assertSame('yeha:driver:' . $loser->id, $unavailable[0]['channel']);
+        $this->assertSame('RIDE_TAKEN', $unavailable[0]['payload']['reason']);
+
+        foreach ($this->centrifugo->messages as $message) {
+            $this->assertSame(0, $message['transactionLevel']);
+            $this->assertNotEmpty($message['payload']['eventId'] ?? null);
+        }
+    }
+
+    private function messagesNamed(string $name): array
+    {
+        return array_values(array_filter(
+            $this->centrifugo->messages,
+            fn ($m) => $m['name'] === $name
+        ));
+    }
 }
 
 class RecordingCentrifugoService extends CentrifugoService

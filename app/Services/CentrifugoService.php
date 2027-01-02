@@ -125,27 +125,35 @@ class CentrifugoService
 
     public function publish(string $channel, string $name, array $data): bool
     {
+        $ok = $this->publishRaw($channel, $name, $data);
+        if (! $ok && config('services.centrifugo.publish_retry', true)) {
+            $this->queueRetryPublish($channel, $name, $data);
+        }
+        return $ok;
+    }
+
+    /**
+     * Single Centrifugo HTTP attempt. Queue workers call this directly so a
+     * failed retry throws and Laravel's job backoff handles the next attempt.
+     */
+    public function publishRaw(string $channel, string $name, array $data): bool
+    {
         $apiKey = $this->apiKey();
         if ($apiKey === '' || $channel === '') {
             return false;
         }
 
+        $envelope = $this->envelope($name, $data);
         $body = [
             'channel' => $channel,
-            'data' => [
-                'event' => $name,
-                'name' => $name,
-                'payload' => $data,
-                'data' => $data,
-                'timestamp' => now()->toISOString(),
-            ],
+            'data' => $envelope,
         ];
 
         try {
             $response = Http::withHeaders([
                 'X-API-Key' => $apiKey,
                 'Content-Type' => 'application/json',
-            ])->timeout(5)->post($this->apiUrl() . '/publish', $body);
+            ])->timeout(3)->post($this->apiUrl() . '/publish', $body);
 
             if (! $response->successful()) {
                 Log::warning('centrifugo.publish_failed', [
@@ -177,6 +185,22 @@ class CentrifugoService
         }
     }
 
+    private function queueRetryPublish(string $channel, string $name, array $data): void
+    {
+        if (! $this->enabled() || config('queue.default') === 'sync') {
+            return;
+        }
+        try {
+            PublishCentrifugoEvent::dispatch($channel, $name, $data)->afterResponse();
+        } catch (\Throwable $e) {
+            Log::warning('centrifugo.publish_retry_queue_failed', [
+                'channel' => $channel,
+                'event' => $name,
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
+
     public function publishAsync(string $channel, string $name, array $data): void
     {
         if (! $this->enabled()) return;
@@ -184,8 +208,65 @@ class CentrifugoService
             PublishCentrifugoEvent::dispatch($channel, $name, $data);
         } catch (\Throwable $e) {
             // Fallback to sync publish if queue is unavailable.
-            $this->publish($channel, $name, $data);
+            $this->publishRaw($channel, $name, $data);
         }
+    }
+
+    /**
+     * Publish after the surrounding DB transaction commits. Prevents dispatching
+     * realtime events for rolled-back state and avoids holding DB locks during HTTP I/O.
+     */
+    public function publishAfterCommit(string $channel, string $name, array $data, bool $async = false): void
+    {
+        if (! $this->enabled() || $channel === '') {
+            return;
+        }
+
+        $dispatch = function () use ($channel, $name, $data, $async): void {
+            try {
+                if ($async) {
+                    $this->publishAsync($channel, $name, $data);
+                } else {
+                    $this->publish($channel, $name, $data);
+                }
+            } catch (\Throwable $e) {
+                Log::warning('centrifugo.publish_after_commit_failed', [
+                    'channel' => $channel,
+                    'event' => $name,
+                    'message' => $e->getMessage(),
+                ]);
+            }
+        };
+
+        if (\Illuminate\Support\Facades\DB::transactionLevel() > 0) {
+            \Illuminate\Support\Facades\DB::afterCommit($dispatch);
+            return;
+        }
+
+        $dispatch();
+    }
+
+    /**
+     * Stable event envelope. Consumers must dedupe by eventId/idempotencyKey.
+     */
+    public function envelope(string $name, array $data): array
+    {
+        $eventId = (string) ($data['eventId'] ?? $data['event_id'] ?? (string) Str::uuid());
+        $timestamp = now()->toISOString();
+        $payload = array_merge($data, [
+            'eventId' => $eventId,
+            'event' => $name,
+            'timestamp' => $data['timestamp'] ?? $timestamp,
+        ]);
+
+        return [
+            'event' => $name,
+            'name' => $name, // legacy compatibility
+            'eventId' => $eventId,
+            'payload' => $payload,
+            'data' => $payload, // legacy compatibility
+            'timestamp' => $timestamp,
+        ];
     }
 
     public function configForClient(): array

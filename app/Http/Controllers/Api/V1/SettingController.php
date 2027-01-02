@@ -7,6 +7,7 @@ use App\Models\AuditLog;
 use App\Models\Role;
 use App\Models\SystemSetting;
 use App\Models\User;
+use App\Services\DriverMapSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -253,6 +254,72 @@ class SettingController extends Controller
         $next['updatedAt'] = now()->toISOString();
         SystemSetting::setValue('maps', $next);
         return $this->getMapsSettings($request);
+    }
+
+    public function getDriverMapSettings(Request $request, DriverMapSettings $driverMapSettings): JsonResponse
+    {
+        return response()->json($driverMapSettings->current());
+    }
+
+    public function updateDriverMapSettings(Request $request, DriverMapSettings $driverMapSettings): JsonResponse
+    {
+        $data = $request->validate([
+            'provider' => ['required', Rule::in(DriverMapSettings::PROVIDERS)],
+            'tile_url' => ['nullable', 'string', 'max:500', 'regex:/^https:\/\//i'],
+            'min_zoom' => ['required', 'integer', 'min:1', 'max:22'],
+            'max_zoom' => ['required', 'integer', 'min:1', 'max:22', 'gte:min_zoom'],
+            'attribution' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        $payload = [
+            'provider' => $data['provider'],
+            'tile_url' => trim((string) ($data['tile_url'] ?? '')) ?: (string) config('services.map.tile_url'),
+            'min_zoom' => (int) $data['min_zoom'],
+            'max_zoom' => (int) $data['max_zoom'],
+            'attribution' => trim((string) ($data['attribution'] ?? '')) ?: (string) config('services.map.attribution'),
+        ];
+
+        $current = $driverMapSettings->update($payload);
+
+        try {
+            AuditLog::create([
+                'id' => (string) Str::uuid(),
+                'company_id' => $request->user()?->company_id,
+                'actor_name' => $request->user()?->name ?? 'Admin',
+                'actor_role' => $request->user()?->role ?? 'super_admin',
+                'action' => 'settings.driver_map_provider_updated',
+                'resource' => 'driver_map_provider',
+                'details' => 'Driver app map provider set to '.$payload['provider'].'.',
+                'ip_address' => $request->ip(),
+            ]);
+        } catch (\Throwable $e) {
+            // Do not block the setting update if audit logging fails.
+        }
+
+        return response()->json($current);
+    }
+
+    public function getDriverMapConfig(DriverMapSettings $driverMapSettings, \App\Services\MapAccessService $mapAccess): JsonResponse
+    {
+        $config = $driverMapSettings->current();
+        $driver = request()->attributes->get('driver');
+        $issued = $driver instanceof \App\Models\Driver ? $mapAccess->issueForDriver($driver) : null;
+
+        $payload = [
+            'driver_map_provider' => $config['driver_map_provider'],
+            'driver_map_tile_url' => $config['driver_map_tile_url'],
+            'driver_map_min_zoom' => $config['driver_map_min_zoom'],
+            'driver_map_max_zoom' => $config['driver_map_max_zoom'],
+            'driver_map_attribution' => $config['driver_map_attribution'],
+            'updated_at' => $config['updated_at'],
+        ];
+
+        if ($issued !== null) {
+            $payload['map_access_token'] = $issued['map_access_token'];
+            $payload['map_token_expires_at'] = $issued['map_token_expires_at'];
+        }
+
+        return response()->json($payload, 200, ['Cache-Control' => 'no-store, private']);
     }
 
     public function getRealtimeSettings(Request $request): JsonResponse

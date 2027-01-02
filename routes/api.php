@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\V1\SupportController;
 use App\Http\Controllers\Api\V1\DriverWalletController;
 use App\Http\Controllers\Api\V1\AdminWalletController;
 use App\Http\Controllers\Api\V1\DeviceTokenController;
+use App\Http\Controllers\Api\V1\MapAccessController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -56,6 +57,10 @@ Route::prefix('v1')->group(function () {
         Route::post('routes/estimate', [RouteController::class, 'estimate'])->middleware('throttle:60,1');
     });
 
+    // Authorization oracle for Nginx auth_request and authenticated log ingest.
+    Route::get('map/authorize', [MapAccessController::class, 'authorize'])->middleware('throttle:600,1');
+    Route::post('map/telemetry', [MapAccessController::class, 'telemetry'])->middleware('throttle:600,1');
+
     Route::middleware('driver.token')->prefix('driver')->group(function () {
         Route::get('documents/file/{category}', [\App\Http\Controllers\Api\V1\DriverDocumentController::class, 'mine'])->where('category', '[A-Za-z]+');
         Route::post('location', [\App\Http\Controllers\Api\V1\DriverLocationController::class, 'update'])->middleware('throttle:120,1');
@@ -74,6 +79,8 @@ Route::prefix('v1')->group(function () {
         Route::post('availability', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'update']);
         Route::post('availability/heartbeat', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'heartbeat']);
         Route::post('logout', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'logout']);
+        Route::get('map-config', [SettingController::class, 'getDriverMapConfig'])->middleware('throttle:60,1');
+        Route::get('map-token', [MapAccessController::class, 'driverToken'])->middleware('throttle:60,1');
         Route::get('realtime/config', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'config']);
         Route::post('realtime/token', [\App\Http\Controllers\Api\V1\DriverAvailabilityController::class, 'token']);
 
@@ -224,6 +231,15 @@ Route::prefix('v1')->group(function () {
         Route::put('settings/fcm', [SettingController::class, 'updateFcmSettings']);
         Route::get('settings/maps', [SettingController::class, 'getMapsSettings']);
         Route::put('settings/maps', [SettingController::class, 'updateMapsSettings']);
+        Route::get('settings/driver-map', [SettingController::class, 'getDriverMapSettings']);
+        Route::put('settings/driver-map', [SettingController::class, 'updateDriverMapSettings']);
+        Route::get('settings/map-token', [MapAccessController::class, 'staffToken'])->middleware('throttle:60,1');
+        Route::get('settings/map-security', [MapAccessController::class, 'settings']);
+        Route::put('settings/map-security', [MapAccessController::class, 'updateSettings']);
+        Route::get('settings/map-security/stats', [MapAccessController::class, 'stats']);
+        Route::post('settings/map-security/revoke', [MapAccessController::class, 'revoke']);
+        Route::post('settings/map-security/restore', [MapAccessController::class, 'restore']);
+        Route::post('settings/map-security/rotate-epoch', [MapAccessController::class, 'rotateEpoch']);
         Route::get('settings/centrifugo', [SettingController::class, 'getRealtimeSettings']);
         Route::put('settings/centrifugo', [SettingController::class, 'updateRealtimeSettings']);
         Route::get('settings/app-update', [SettingController::class, 'getAppUpdateSettings']);

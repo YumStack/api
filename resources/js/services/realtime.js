@@ -1,4 +1,4 @@
-﻿import { httpClient } from '@/services/api';
+import { httpClient } from '@/services/api';
 import { Centrifuge } from 'centrifuge';
 
 export const realtimeService = (() => {
@@ -53,8 +53,25 @@ export const realtimeService = (() => {
       },
     });
 
-    client.on('connected', () => { connected = true; });
-    client.on('disconnected', () => { connected = false; });
+    client.on('connected', () => { connected = true; emit('realtime:connected', { tenantId: activeTenantId }); });
+    client.on('disconnected', () => { connected = false; emit('realtime:disconnected', { tenantId: activeTenantId }); });
+
+    const handlePublication = (ctx) => {
+      const name = publishName(ctx);
+      const data = publishPayload(ctx) || {};
+      if (['driver.online', 'driver.offline', 'driver.on_trip', 'driver.location', 'driver.location.updated', 'availability.changed'].includes(name)) {
+        emit('driver:presence', data);
+      }
+      const dispatchNames = [
+        'dispatch.offered','dispatch.accepted','dispatch.cancelled','dispatch.stage.changed','dispatch.update',
+        'DriverRequestSent','DispatchSearchStageChanged','RideAccepted','RideRejected','DriverWentOffline','ride.status',
+        'sos.created','sos.updated',
+        'request.created','request.sent','request.accepted','request.rejected','request.cancelled_by_driver','request.cancelled_by_call_center','request.expired','request.driver_unavailable'
+      ];
+      if (dispatchNames.includes(name)) {
+        emit('dispatch:update', { name, data });
+      }
+    };
 
     const driverSub = client.newSubscription(channels.drivers, {
       token: subscriptionTokens[channels.drivers],
@@ -63,16 +80,7 @@ export const realtimeService = (() => {
         return (fresh.subscriptionTokens || {})[channels.drivers];
       },
     });
-    driverSub.on('publication', (ctx) => {
-      const name = publishName(ctx);
-      const data = publishPayload(ctx);
-      if (['driver.online', 'driver.offline', 'driver.on_trip', 'driver.location', 'driver.location.updated', 'availability.changed'].includes(name)) {
-        emit('driver:presence', data);
-      }
-      if (['dispatch.offered', 'dispatch.accepted', 'dispatch.cancelled', 'dispatch.stage.changed', 'dispatch.update', 'DriverRequestSent', 'DispatchSearchStageChanged', 'RideAccepted', 'RideRejected', 'DriverWentOffline', 'ride.status', 'sos.created', 'sos.updated'].includes(name)) {
-        emit('dispatch:update', { name, data: data || {} });
-      }
-    });
+    driverSub.on('publication', handlePublication);
     driverSub.subscribe();
     subscriptions.push(driverSub);
 
@@ -85,11 +93,7 @@ export const realtimeService = (() => {
           return (fresh.subscriptionTokens || {})[channels.dispatch];
         },
       });
-      dispatchSub.on('publication', (ctx) => {
-        const name = publishName(ctx);
-        const data = publishPayload(ctx);
-        emit('dispatch:update', { name, data: data || {} });
-      });
+      dispatchSub.on('publication', handlePublication);
       dispatchSub.subscribe();
       subscriptions.push(dispatchSub);
     }

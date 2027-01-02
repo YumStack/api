@@ -367,38 +367,112 @@ class RideController extends Controller
             'actorName' => ['sometimes', 'string'],
         ]);
 
-        $ride = Ride::findOrFail($rideId);
-        $ride->status = $data['status'];
+        $now = now();
+        $cancelledDriverIds = [];
+        $statusChangedToCancelled = false;
 
-        if ($data['status'] === 'completed') {
-            $ride->payment_status = 'paid';
-        }
+        $ride = DB::transaction(function () use ($request, $rideId, $data, $now, &$cancelledDriverIds, &$statusChangedToCancelled) {
+            $ride = Ride::where('id', $rideId)->lockForUpdate()->firstOrFail();
+            $oldStatus = (string) $ride->status;
+            $newStatus = (string) $data['status'];
 
-        $timeline = $ride->timeline ?? [];
-        $event = [
-            'status' => $data['status'],
-            'timestamp' => now()->toISOString(),
-            'actor' => $data['actorName'] ?? $request->user()->name,
-        ];
-        if (! empty($data['note'])) {
-            $event['note'] = $data['note'];
-        }
-        $timeline[] = $event;
-        $ride->timeline = $timeline;
-        $ride->save();
+            $ride->status = $newStatus;
+            if ($newStatus === 'completed') {
+                $ride->payment_status = 'paid';
+            }
+
+            if ($newStatus === 'cancelled') {
+                $ride->cancelled_at = $ride->cancelled_at ?: $now;
+                $ride->cancelled_by = $ride->cancelled_by ?: 'call_center';
+                $ride->cancel_reason = $ride->cancel_reason ?: ($data['note'] ?? 'Cancelled by call center');
+                $statusChangedToCancelled = $oldStatus !== 'cancelled';
+            }
+
+            $timeline = $ride->timeline ?? [];
+            $event = [
+                'status' => $newStatus,
+                'timestamp' => $now->toISOString(),
+                'actor' => $data['actorName'] ?? $request->user()?->name,
+            ];
+            if (! empty($data['note'])) {
+                $event['note'] = $data['note'];
+            }
+            $timeline[] = $event;
+            $ride->timeline = $timeline;
+            $ride->save();
+
+            // If call center cancels a dispatched/pending ride, invalidate pending offers atomically
+            // so no driver can accept after cancellation.
+            if ($newStatus === 'cancelled') {
+                $pending = \App\Models\RideDispatchOffer::where('ride_id', $ride->id)
+                    ->where('status', 'pending')
+                    ->lockForUpdate()
+                    ->get(['id', 'driver_id']);
+                $cancelledDriverIds = $pending->pluck('driver_id')->filter()->map(fn ($id) => (string) $id)->values()->all();
+                if ($ride->driver_id && !in_array((string) $ride->driver_id, $cancelledDriverIds, true)) {
+                    $cancelledDriverIds[] = (string) $ride->driver_id;
+                }
+                if ($pending->isNotEmpty()) {
+                    \App\Models\RideDispatchOffer::whereIn('id', $pending->pluck('id')->all())->update([
+                        'status' => 'cancelled',
+                        'responded_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                }
+            }
+
+            return $ride->fresh();
+        });
 
         if ($centrifugo->enabled()) {
-            try {
-                $centrifugo->publish($centrifugo->prefix() . ':drivers', 'ride.status', [
-                    'rideId' => $ride->id,
-                    'reference' => $ride->reference,
-                    'status' => $ride->status,
-                    'driverId' => $ride->driver_id,
-                    'timestamp' => $event['timestamp'],
-                ]);
-            } catch (Throwable $e) {
-                report($e);
-            }
+            DB::afterCommit(function () use ($centrifugo, $ride, $cancelledDriverIds, $statusChangedToCancelled, $now) {
+                try {
+                    $payload = [
+                        'eventId' => (string) Str::uuid(),
+                        'idempotencyKey' => 'ride.status:' . $ride->id . ':' . $ride->status . ':' . $now->toISOString(),
+                        'rideId' => $ride->id,
+                        'reference' => $ride->reference,
+                        'status' => $ride->status,
+                        'driverId' => $ride->driver_id,
+                        'timestamp' => $now->toISOString(),
+                    ];
+                    $centrifugo->publishAfterCommit($centrifugo->prefix() . ':drivers', 'ride.status', $payload, false);
+
+                    if ($statusChangedToCancelled) {
+                        foreach (array_unique($cancelledDriverIds) as $driverId) {
+                            $cancelPayload = [
+                                'eventId' => (string) Str::uuid(),
+                                'idempotencyKey' => 'request.cancelled_by_call_center:' . $ride->id . ':' . $driverId,
+                                'requestId' => $ride->id,
+                                'rideId' => $ride->id,
+                                'driverId' => (string) $driverId,
+                                'status' => $ride->status,
+                                'reason' => $ride->cancel_reason ?: 'Cancelled by call center',
+                                'timestamp' => $now->toISOString(),
+                            ];
+                            $centrifugo->publishAfterCommit($centrifugo->prefix() . ':driver:' . $driverId, 'request.cancelled_by_call_center', $cancelPayload, false);
+                            $centrifugo->publishAfterCommit($centrifugo->prefix() . ':driver:' . $driverId, 'trip.cancelled', $cancelPayload, false);
+                            $centrifugo->publishAfterCommit($centrifugo->prefix() . ':driver:' . $driverId, 'ride.unavailable', $cancelPayload + ['reason' => 'CANCELLED'], false);
+                        }
+
+                        $dashPayload = [
+                            'eventId' => (string) Str::uuid(),
+                            'idempotencyKey' => 'request.cancelled_by_call_center:' . $ride->id . ':dashboard',
+                            'requestId' => $ride->id,
+                            'rideId' => $ride->id,
+                            'reference' => $ride->reference,
+                            'status' => $ride->status,
+                            'reason' => $ride->cancel_reason ?: 'Cancelled by call center',
+                            'driverIds' => array_values($cancelledDriverIds),
+                            'timestamp' => $now->toISOString(),
+                        ];
+                        $centrifugo->publishAfterCommit($centrifugo->prefix() . ':drivers', 'request.cancelled_by_call_center', $dashPayload, false);
+                        $centrifugo->publishAfterCommit($centrifugo->prefix() . ':drivers', 'dispatch.update', $dashPayload, false);
+                    }
+                } catch (Throwable $e) {
+                    report($e);
+                }
+            });
         }
 
         return response()->json($ride->fresh()->toApiArray());

@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { settingsService } from '@/modules/settings/services/settingsService';
 import { useAuthStore } from '@/stores/auth';
@@ -38,6 +38,166 @@ const appUpdateForm = ref({
   updatedAt: null,
 });
 const savingAppUpdate = ref(false);
+
+const driverMapForm = ref({
+  provider: 'yeha',
+  tileUrl: window.config?.mapTileUrl || 'https://map.yehatransport.com/styles/basic-preview/{z}/{x}/{y}.png',
+  minZoom: Number(window.config?.mapMinZoom || 8),
+  maxZoom: Number(window.config?.mapMaxZoom || 16),
+  attribution: window.config?.mapAttribution || '© OpenMapTiles © OpenStreetMap contributors',
+  updatedAt: null,
+});
+const loadingDriverMap = ref(false);
+const savingDriverMap = ref(false);
+const canEditDriverMap = computed(() => authStore.can('settings', 'edit'));
+
+const mapSecurityForm = ref({
+  enabled: true,
+  ip_rps: 40,
+  ip_burst: 80,
+  subject_rps: 25,
+  subject_burst: 50,
+  token_ttl_seconds: 900,
+});
+const mapSecurityStats = ref({ totals: { requests: 0, bytes: 0, blocked: 0, bandwidth_mb: 0 }, hourly: [], recent_denials: [], suspicious_ips: [] });
+const mapRevokeSubject = ref('');
+const loadingMapSecurity = ref(false);
+const savingMapSecurity = ref(false);
+
+async function loadMapSecurity() {
+  loadingMapSecurity.value = true;
+  try {
+    const [settings, stats] = await Promise.all([
+      settingsService.getMapSecuritySettings(),
+      settingsService.getMapSecurityStats(24),
+    ]);
+    mapSecurityForm.value = {
+      enabled: settings.enabled !== false,
+      ip_rps: Number(settings.ip_rps || 40),
+      ip_burst: Number(settings.ip_burst || 80),
+      subject_rps: Number(settings.subject_rps || 25),
+      subject_burst: Number(settings.subject_burst || 50),
+      token_ttl_seconds: Number(settings.token_ttl_seconds || 900),
+    };
+    mapSecurityStats.value = stats;
+  } catch (error) {
+    toastStore.push({
+      title: 'Map Security',
+      description: error?.response?.data?.message || 'Could not load map security controls.',
+      variant: 'error',
+    });
+  } finally {
+    loadingMapSecurity.value = false;
+  }
+}
+
+async function saveMapSecurity() {
+  if (!canEditDriverMap.value) return;
+  savingMapSecurity.value = true;
+  try {
+    mapSecurityForm.value = await settingsService.updateMapSecuritySettings({
+      enabled: mapSecurityForm.value.enabled,
+      ip_rps: Number(mapSecurityForm.value.ip_rps),
+      ip_burst: Number(mapSecurityForm.value.ip_burst),
+      subject_rps: Number(mapSecurityForm.value.subject_rps),
+      subject_burst: Number(mapSecurityForm.value.subject_burst),
+      token_ttl_seconds: Number(mapSecurityForm.value.token_ttl_seconds),
+    });
+    toastStore.push({ title: 'Map Security', description: 'Access limits saved and applied immediately.', variant: 'success' });
+    await loadMapSecurity();
+  } catch (error) {
+    toastStore.push({
+      title: 'Map Security',
+      description: error?.response?.data?.message || 'Could not save map security settings.',
+      variant: 'error',
+    });
+  } finally {
+    savingMapSecurity.value = false;
+  }
+}
+
+async function revokeMapAccess() {
+  const subject = mapRevokeSubject.value.trim();
+  if (!subject || !canEditDriverMap.value) return;
+  try {
+    await settingsService.revokeMapSubject(subject);
+    mapRevokeSubject.value = '';
+    toastStore.push({ title: 'Map Security', description: `Revoked map access for ${subject}.`, variant: 'success' });
+  } catch (error) {
+    toastStore.push({ title: 'Map Security', description: error?.response?.data?.message || 'Revoke failed.', variant: 'error' });
+  }
+}
+
+async function restoreMapAccess(subject) {
+  try {
+    await settingsService.restoreMapSubject(subject);
+    await loadMapSecurity();
+    toastStore.push({ title: 'Map Security', description: `Restored map access for ${subject}.`, variant: 'success' });
+  } catch (error) {
+    toastStore.push({ title: 'Map Security', description: error?.response?.data?.message || 'Restore failed.', variant: 'error' });
+  }
+}
+
+async function rotateMapEpoch() {
+  if (!canEditDriverMap.value) return;
+  try {
+    await settingsService.rotateMapTokenEpoch();
+    toastStore.push({ title: 'Map Security', description: 'All issued map tokens revoked. Official apps will refresh automatically.', variant: 'success' });
+  } catch (error) {
+    toastStore.push({ title: 'Map Security', description: error?.response?.data?.message || 'Epoch rotation failed.', variant: 'error' });
+  }
+}
+
+async function loadDriverMapSettings() {
+  loadingDriverMap.value = true;
+  try {
+    const data = await settingsService.getDriverMapSettings();
+    driverMapForm.value = {
+      provider: data.driver_map_provider || 'yeha',
+      tileUrl: data.driver_map_tile_url || driverMapForm.value.tileUrl,
+      minZoom: Number(data.driver_map_min_zoom || 8),
+      maxZoom: Number(data.driver_map_max_zoom || 16),
+      attribution: data.driver_map_attribution || driverMapForm.value.attribution,
+      updatedAt: data.updated_at || null,
+    };
+  } catch (error) {
+    toastStore.push({
+      title: 'Driver Map',
+      description: error?.response?.data?.message || 'Could not load map provider settings.',
+      variant: 'error',
+    });
+  } finally {
+    loadingDriverMap.value = false;
+  }
+}
+
+async function saveDriverMapSettings() {
+  if (!canEditDriverMap.value) return;
+  savingDriverMap.value = true;
+  try {
+    const saved = await settingsService.updateDriverMapSettings({
+      provider: driverMapForm.value.provider,
+      tile_url: driverMapForm.value.tileUrl,
+      min_zoom: Number(driverMapForm.value.minZoom),
+      max_zoom: Number(driverMapForm.value.maxZoom),
+      attribution: driverMapForm.value.attribution,
+    });
+    driverMapForm.value = {
+      ...driverMapForm.value,
+      provider: saved.driver_map_provider || driverMapForm.value.provider,
+      updatedAt: saved.updated_at || null,
+    };
+    toastStore.push({ title: 'Driver Map', description: 'Driver App Map Provider saved. Driver apps apply it automatically.', variant: 'success' });
+  } catch (error) {
+    toastStore.push({
+      title: 'Driver Map',
+      description: error?.response?.data?.message || 'Could not save map provider settings.',
+      variant: 'error',
+    });
+  } finally {
+    savingDriverMap.value = false;
+  }
+}
 
 const accountForm = ref({
   name: '',
@@ -250,6 +410,8 @@ onMounted(async () => {
   void loadSecurityData();
   void loadAppUpdateSettings();
   void loadSuperAdminAccount();
+  void loadDriverMapSettings();
+  void loadMapSecurity();
 });
 
 watch(() => tenantStore.activeCompanyId, () => {
@@ -265,6 +427,8 @@ watch(() => tenantStore.activeCompanyId, () => {
         v-for="tab in [
           { key: 'branding', label: t('settings.branding') },
           { key: 'integrations', label: t('settings.integrations') },
+          { key: 'driver-map', label: 'Driver Map' },
+          { key: 'map-security', label: 'Map Security' },
           { key: 'app-update', label: 'App Update' },
           { key: 'backups', label: 'Backups' },
           ...(authStore.isSuperAdmin ? [{ key: 'account', label: 'Admin Account' }] : []),
@@ -422,6 +586,161 @@ watch(() => tenantStore.activeCompanyId, () => {
         <button type="button" @click="saveModules" class="rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 dark:bg-amber-400 dark:text-neutral-950">
           {{ t('app.save') }}
         </button>
+      </div>
+    </div>
+
+    <div v-if="activeTab === 'driver-map'" class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h3 class="font-display text-base font-bold text-neutral-950 dark:text-white">Driver App Map Provider</h3>
+          <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-300">Choose which map renderer the Driver app displays. Changes apply automatically without an APK update.</p>
+        </div>
+        <span class="rounded-full px-3 py-1 text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+          Active: {{ driverMapForm.provider === 'google' ? 'Google Maps SDK' : 'Yeha Self-Hosted Map' }}
+        </span>
+      </div>
+
+      <form class="mt-6 max-w-2xl space-y-5" @submit.prevent="saveDriverMapSettings">
+        <fieldset :disabled="!canEditDriverMap || loadingDriverMap || savingDriverMap" class="space-y-3">
+          <legend class="text-xs font-bold text-neutral-900 dark:text-neutral-100">Provider selection</legend>
+          <label class="flex cursor-pointer items-center gap-3 rounded-lg border border-neutral-200 px-4 py-3 text-sm text-neutral-900 dark:border-neutral-700 dark:text-neutral-100" :class="driverMapForm.provider === 'yeha' ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/20' : ''">
+            <input v-model="driverMapForm.provider" type="radio" value="yeha" class="h-4 w-4 text-amber-600" />
+            <span>
+              <span class="block font-bold">Yeha Self-Hosted Map</span>
+              <span class="block text-[11px] text-neutral-500 dark:text-neutral-400">Self-hosted tiles with configured zoom limits and attribution.</span>
+            </span>
+          </label>
+          <label class="flex cursor-pointer items-center gap-3 rounded-lg border border-neutral-200 px-4 py-3 text-sm text-neutral-900 dark:border-neutral-700 dark:text-neutral-100" :class="driverMapForm.provider === 'google' ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/20' : ''">
+            <input v-model="driverMapForm.provider" type="radio" value="google" class="h-4 w-4 text-amber-600" />
+            <span>
+              <span class="block font-bold">Google Maps SDK</span>
+              <span class="block text-[11px] text-neutral-500 dark:text-neutral-400">Native Google Maps renderer bundled in the driver APK.</span>
+            </span>
+          </label>
+        </fieldset>
+
+        <div class="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-[11px] text-neutral-600 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300 space-y-1">
+          <div><span class="font-semibold">Tile URL:</span> <span class="font-mono">{{ driverMapForm.tileUrl }}</span></div>
+          <div><span class="font-semibold">Zoom:</span> {{ driverMapForm.minZoom }}–{{ driverMapForm.maxZoom }}</div>
+          <div><span class="font-semibold">Attribution:</span> {{ driverMapForm.attribution }}</div>
+        </div>
+
+        <div class="flex items-center gap-3 pt-1">
+          <button type="submit" :disabled="!canEditDriverMap || loadingDriverMap || savingDriverMap" class="inline-flex items-center gap-2 rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">
+            <span v-if="loadingDriverMap || savingDriverMap" class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"></span>
+            {{ savingDriverMap ? 'Saving...' : 'Save Changes' }}
+          </button>
+          <span v-if="!canEditDriverMap" class="text-[11px] text-neutral-500">Settings management permission required to change this.</span>
+          <span v-else-if="driverMapForm.updatedAt" class="text-[11px] text-neutral-500">Last updated: {{ formatDateTime(driverMapForm.updatedAt) }}</span>
+        </div>
+      </form>
+    </div>
+
+    <div v-if="activeTab === 'map-security'" class="space-y-4">
+      <div class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h3 class="font-display text-base font-bold text-neutral-950 dark:text-white">Self-Hosted Map Access Control</h3>
+            <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-300">Laravel-issued short-lived signed tokens, rate limits, and instant revocation for map.yehatransport.com.</p>
+          </div>
+          <span class="rounded-full px-3 py-1 text-[10px] font-bold" :class="mapSecurityForm.enabled ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300'">
+            {{ mapSecurityForm.enabled ? 'Map Access Enabled' : 'Map Access Disabled' }}
+          </span>
+        </div>
+
+        <form class="mt-6 grid max-w-3xl gap-4 sm:grid-cols-2" @submit.prevent="saveMapSecurity">
+          <label class="flex items-center gap-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 sm:col-span-2">
+            <input v-model="mapSecurityForm.enabled" type="checkbox" :disabled="!canEditDriverMap || loadingMapSecurity || savingMapSecurity" class="h-4 w-4 text-amber-600" />
+            Allow official Driver App and dashboard map access
+          </label>
+          <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+            Per-IP requests / sec
+            <input v-model.number="mapSecurityForm.ip_rps" type="number" min="1" max="500" :disabled="!canEditDriverMap || savingMapSecurity" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          </label>
+          <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+            Per-IP burst
+            <input v-model.number="mapSecurityForm.ip_burst" type="number" min="1" max="2000" :disabled="!canEditDriverMap || savingMapSecurity" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          </label>
+          <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+            Per-driver requests / sec
+            <input v-model.number="mapSecurityForm.subject_rps" type="number" min="1" max="500" :disabled="!canEditDriverMap || savingMapSecurity" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          </label>
+          <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+            Per-driver burst
+            <input v-model.number="mapSecurityForm.subject_burst" type="number" min="1" max="2000" :disabled="!canEditDriverMap || savingMapSecurity" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          </label>
+          <label class="block text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+            Token lifetime (seconds)
+            <input v-model.number="mapSecurityForm.token_ttl_seconds" type="number" min="60" max="3600" :disabled="!canEditDriverMap || savingMapSecurity" class="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+          </label>
+          <div class="flex flex-wrap items-center gap-2 sm:col-span-2">
+            <button type="submit" :disabled="!canEditDriverMap || loadingMapSecurity || savingMapSecurity" class="inline-flex items-center gap-2 rounded-lg bg-neutral-950 px-5 py-2.5 text-xs font-bold text-amber-300 disabled:opacity-60 dark:bg-amber-400 dark:text-neutral-950">
+              <span v-if="savingMapSecurity" class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"></span>
+              {{ savingMapSecurity ? 'Saving...' : 'Save Limits' }}
+            </button>
+            <button type="button" @click="rotateMapEpoch" :disabled="!canEditDriverMap || savingMapSecurity" class="rounded-lg border border-rose-300 px-4 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-60 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/30">
+              Revoke All Tokens
+            </button>
+            <button type="button" @click="loadMapSecurity" class="rounded-lg border border-neutral-300 px-4 py-2.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800">
+              Refresh Stats
+            </button>
+          </div>
+        </form>
+
+        <div class="mt-6 max-w-xl rounded-lg border border-neutral-200 p-4 dark:border-neutral-800">
+          <p class="text-xs font-bold text-neutral-900 dark:text-white">Revoke single driver / staff access</p>
+          <p class="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">Use <code class="font-mono">driver:&lt;id&gt;</code> or <code class="font-mono">staff:&lt;id&gt;</code>. Existing tokens fail immediately; official apps request a new one.</p>
+          <div class="mt-3 flex gap-2">
+            <input v-model="mapRevokeSubject" type="text" placeholder="driver:drv_..." class="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs dark:border-neutral-700 dark:bg-neutral-950 dark:text-white" />
+            <button type="button" @click="revokeMapAccess" :disabled="!canEditDriverMap || !mapRevokeSubject.trim()" class="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-60">Revoke</button>
+          </div>
+          <div v-if="mapSecurityStats.recent_denials?.length" class="mt-4 space-y-1">
+            <p class="text-[11px] font-bold text-neutral-700 dark:text-neutral-300">Recently denied subjects</p>
+            <div v-for="(denial, idx) in mapSecurityStats.recent_denials.slice(0, 6)" :key="idx" class="flex items-center justify-between gap-2 rounded bg-neutral-50 px-2 py-1 text-[11px] dark:bg-neutral-950">
+              <span class="font-mono">{{ denial.subject || denial.ip || 'unknown' }}</span>
+              <button v-if="denial.subject && canEditDriverMap" type="button" @click="restoreMapAccess(denial.subject)" class="text-emerald-700 hover:underline dark:text-emerald-300">Restore</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-3">
+        <div class="rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <p class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Requests (24h)</p>
+          <p class="mt-1 text-2xl font-extrabold text-neutral-950 dark:text-white">{{ mapSecurityStats.totals?.requests || 0 }}</p>
+        </div>
+        <div class="rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <p class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Bandwidth (24h)</p>
+          <p class="mt-1 text-2xl font-extrabold text-neutral-950 dark:text-white">{{ mapSecurityStats.totals?.bandwidth_mb || 0 }} MB</p>
+        </div>
+        <div class="rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <p class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Blocked (24h)</p>
+          <p class="mt-1 text-2xl font-extrabold text-rose-600 dark:text-rose-400">{{ mapSecurityStats.totals?.blocked || 0 }}</p>
+        </div>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <div class="rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <p class="text-xs font-bold text-neutral-900 dark:text-white">Suspicious IPs</p>
+          <div v-if="!mapSecurityStats.suspicious_ips?.length" class="mt-2 text-[11px] text-neutral-500">No blocked requests recorded.</div>
+          <div v-else class="mt-2 space-y-1.5">
+            <div v-for="item in mapSecurityStats.suspicious_ips" :key="item.ip" class="flex items-center justify-between rounded bg-neutral-50 px-2.5 py-1.5 text-[11px] dark:bg-neutral-950">
+              <span class="font-mono">{{ item.ip }}</span>
+              <span class="font-bold text-rose-600 dark:text-rose-400">{{ item.blocked_requests }} blocked</span>
+            </div>
+          </div>
+        </div>
+        <div class="rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <p class="text-xs font-bold text-neutral-900 dark:text-white">Recent blocked requests</p>
+          <div v-if="!mapSecurityStats.recent_denials?.length" class="mt-2 text-[11px] text-neutral-500">No denials recorded.</div>
+          <div v-else class="mt-2 space-y-1.5">
+            <div v-for="(item, idx) in mapSecurityStats.recent_denials.slice(0, 8)" :key="idx" class="rounded bg-neutral-50 px-2.5 py-1.5 text-[11px] dark:bg-neutral-950">
+              <span class="font-bold text-rose-600 dark:text-rose-400">{{ item.status }}</span>
+              <span class="ml-2 font-mono">{{ item.reason }}</span>
+              <span class="ml-2 text-neutral-500">{{ item.ip }} · {{ item.path }}</span>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
