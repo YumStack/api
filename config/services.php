@@ -81,6 +81,19 @@ return [
         ],
     ],
 
+    'firebase' => [
+        'project_id' => env('FCM_PROJECT_ID', env('FIREBASE_PROJECT_ID', '')),
+        'credentials' => env('FIREBASE_CREDENTIALS', env('FCM_SERVICE_ACCOUNT', env('GOOGLE_APPLICATION_CREDENTIALS', ''))),
+    ],
+
+    'fcm' => [
+        'enabled' => (bool) env('FCM_ENABLED', true),
+        'project_id' => env('FCM_PROJECT_ID', env('FIREBASE_PROJECT_ID', '')),
+        'credentials' => env('FIREBASE_CREDENTIALS', env('FCM_SERVICE_ACCOUNT', env('GOOGLE_APPLICATION_CREDENTIALS', ''))),
+        'server_key' => env('FCM_SERVER_KEY', ''),
+        'timeout' => (int) env('FCM_TIMEOUT', 15),
+    ],
+
     'map' => [
         'tile_url' => env('MAP_TILE_URL', 'https://map.yehatransport.com/styles/basic-preview/{z}/{x}/{y}.png'),
         'min_zoom' => (int) env('MAP_MIN_ZOOM', 8),

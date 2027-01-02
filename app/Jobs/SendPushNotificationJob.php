@@ -28,11 +28,16 @@ class SendPushNotificationJob implements ShouldQueue
         public array $data = [],
     ) {}
 
-    public function handle(FcmService $fcm): void
+    /**
+     * @return array{ok:bool,sent:int,failed:int,skipped:int,results:array<int,array<string,mixed>>}
+     */
+    public function handle(FcmService $fcm): array
     {
         $tokens = DeviceToken::where('owner_type', $this->ownerType)
             ->where('owner_id', $this->ownerId)
             ->get(['id', 'token']);
+
+        $summary = ['ok' => false, 'sent' => 0, 'failed' => 0, 'skipped' => 0, 'results' => []];
 
         foreach ($tokens as $tokenRow) {
             $token = (string) ($tokenRow->token ?? '');
@@ -65,12 +70,23 @@ class SendPushNotificationJob implements ShouldQueue
                     $log->sent_at = $result['ok'] ? now() : null;
                     $log->save();
                 }
+
+                if ($result['ok']) {
+                    $summary['sent']++;
+                } elseif (($result['skipped'] ?? false) === true) {
+                    $summary['skipped']++;
+                } else {
+                    $summary['failed']++;
+                }
+                $summary['results'][] = $result;
             } catch (\Throwable $e) {
                 if ($log) {
                     $log->status = 'failed';
                     $log->error = $e->getMessage();
                     $log->save();
                 }
+                $summary['failed']++;
+                $summary['results'][] = ['ok' => false, 'error' => 'job_exception', 'message' => $e->getMessage()];
                 \Illuminate\Support\Facades\Log::warning('FCM job send failed', [
                     'owner_type' => $this->ownerType,
                     'owner_id' => $this->ownerId,
@@ -78,5 +94,8 @@ class SendPushNotificationJob implements ShouldQueue
                 ]);
             }
         }
+
+        $summary['ok'] = $summary['sent'] > 0 && $summary['failed'] === 0;
+        return $summary;
     }
 }

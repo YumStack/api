@@ -61,8 +61,15 @@ async function handleSend() {
     form.value.title = '';
     form.value.message = '';
     const meta = created?.meta || {};
-    const extra = meta.fcmConfigured === false ? ' (FCM not configured on server)' : '';
-    toastStore.push({ title: created.title || 'Notification sent', description: `Sent to ${meta.targetedDrivers ?? recipientCount} driver(s).${extra}`, variant: meta.fcmConfigured === false ? 'warning' : 'success' });
+    const pushMsg = meta.fcmMessage || (meta.fcmConfigured === false ? 'Firebase is not configured on the server.' : 'Notification recorded.');
+    const accepted = Number(meta.pushAcceptedByFirebase || 0);
+    const targeted = Number(meta.targetedDrivers ?? recipientCount ?? 0);
+    const variant = accepted > 0 ? 'success' : ((meta.fcmConfigured === false || Number(meta.pushFailed || 0) > 0 || Number(meta.driversWithTokens || 0) === 0) ? 'warning' : 'success');
+    toastStore.push({
+      title: created.title || 'Notification sent',
+      description: `Selected ${targeted} driver(s). ${pushMsg}`,
+      variant,
+    });
   } catch (e) {
     toastStore.push({ title: 'Send failed', description: e?.response?.data?.message || e?.message || 'Could not send notification.', variant: 'error' });
   } finally {
@@ -83,8 +90,15 @@ async function handleTestSend() {
     });
     campaigns.value.unshift(created);
     const meta = created?.meta || {};
-    const extra = meta.fcmConfigured === false ? ' (FCM not configured on server)' : '';
-    toastStore.push({ title: created.title || 'Test notification sent', description: `Test sent to ${meta.targetedDrivers ?? 1} driver(s).${extra}`, variant: meta.fcmConfigured === false ? 'warning' : 'success' });
+    const pushMsg = meta.fcmMessage || (meta.fcmConfigured === false ? 'Firebase is not configured on the server.' : 'Notification recorded.');
+    const accepted = Number(meta.pushAcceptedByFirebase || 0);
+    const targeted = Number(meta.targetedDrivers ?? 1);
+    const variant = accepted > 0 ? 'success' : ((meta.fcmConfigured === false || Number(meta.pushFailed || 0) > 0 || Number(meta.driversWithTokens || 0) === 0) ? 'warning' : 'success');
+    toastStore.push({
+      title: created.title || 'Test notification sent',
+      description: `Test selected ${targeted} driver(s). ${pushMsg}`,
+      variant,
+    });
   } catch (e) {
     toastStore.push({ title: 'Test send failed', description: e?.response?.data?.message || e?.message || 'Could not send test notification.', variant: 'error' });
   } finally {

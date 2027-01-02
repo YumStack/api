@@ -50,8 +50,16 @@ class NotificationController extends Controller
         $drivers = $driverQuery->get(['id', 'company_id', 'name']);
         $targetDrivers = $this->targetsDrivers($audience);
 
-        $sentTokens = 0;
         $recipientCount = 0;
+        $driversWithTokens = 0;
+        $pushAccepted = 0;
+        $pushFailed = 0;
+        $pushSkipped = 0;
+        $pushErrors = [];
+
+        $fcm = app(\App\Services\FcmService::class);
+        $fcmDiagnostic = $fcm->diagnose();
+
         if ($targetDrivers) {
             foreach ($drivers as $driver) {
                 $recipientCount++;
@@ -68,21 +76,34 @@ class NotificationController extends Controller
                 ]);
 
                 $hasToken = DeviceToken::where('owner_type', 'driver')->where('owner_id', $driver->id)->whereNotNull('token')->exists();
-                if ($hasToken) {
-                    $sentTokens++;
-                    $job = new SendPushNotificationJob(
-                        'driver',
-                        (string) $driver->id,
-                        (string) $data['title'],
-                        (string) $data['message'],
-                        [
-                            'type' => 'admin_broadcast',
-                            'screen' => 'notifications',
-                            'audience' => $audience,
-                        ]
-                    );
-                    // Send synchronously for reliability on cPanel/shared hosting (no queue worker needed).
-                    dispatch_sync($job);
+                if (!$hasToken) {
+                    continue;
+                }
+
+                $driversWithTokens++;
+                $job = new SendPushNotificationJob(
+                    'driver',
+                    (string) $driver->id,
+                    (string) $data['title'],
+                    (string) $data['message'],
+                    [
+                        'type' => 'admin_broadcast',
+                        'screen' => 'notifications',
+                        'audience' => $audience,
+                    ]
+                );
+
+                // Send synchronously for reliability on cPanel/shared hosting (no queue worker needed).
+                $result = $job->handle($fcm);
+                if (is_array($result)) {
+                    $pushAccepted += (int) ($result['sent'] ?? 0);
+                    $pushFailed += (int) ($result['failed'] ?? 0);
+                    $pushSkipped += (int) ($result['skipped'] ?? 0);
+                    foreach (($result['results'] ?? []) as $item) {
+                        if (is_array($item) && !($item['ok'] ?? false) && !empty($item['message'])) {
+                            $pushErrors[] = (string) $item['message'];
+                        }
+                    }
                 }
             }
         }
@@ -119,13 +140,36 @@ class NotificationController extends Controller
             ];
         }
 
-        $fcmConfigured = false;
-        try { $fcmConfigured = app(\App\Services\FcmService::class)->isConfigured(); } catch (\Throwable $e) {}
+        $fcmConfigured = (bool) ($fcmDiagnostic['configured'] ?? false);
+        $pushErrors = array_values(array_unique(array_filter($pushErrors)));
+        $fcmMessage = (string) ($fcmDiagnostic['message'] ?? '');
+
+        if (!$targetDrivers) {
+            $fcmMessage = 'No driver audience selected.';
+        } elseif ($recipientCount === 0) {
+            $fcmMessage = 'No drivers matched this notification.';
+        } elseif ($driversWithTokens === 0) {
+            $fcmMessage = 'Driver selected, but no registered device token was found for the selected driver(s).';
+        } elseif ($pushAccepted > 0 && $pushFailed === 0) {
+            $fcmMessage = 'Firebase accepted the notification for delivery. Device delivery depends on the device being online, notification permissions, and Android background restrictions.';
+        } elseif ($pushAccepted > 0 && $pushFailed > 0) {
+            $fcmMessage = 'Firebase accepted some notifications, but some requests failed.';
+        } elseif ($pushFailed > 0 && !empty($pushErrors)) {
+            $fcmMessage = $pushErrors[0];
+        } elseif (!$fcmConfigured) {
+            $fcmMessage = (string) ($fcmDiagnostic['message'] ?? 'Firebase is not configured on the server.');
+        }
 
         $meta = [
             'targetedDrivers' => $recipientCount,
-            'queuedPushJobs' => $sentTokens,
+            'driversWithTokens' => $driversWithTokens,
+            'pushAcceptedByFirebase' => $pushAccepted,
+            'pushFailed' => $pushFailed,
+            'pushSkipped' => $pushSkipped,
             'fcmConfigured' => $fcmConfigured,
+            'fcmReason' => $fcmDiagnostic['reason'] ?? null,
+            'fcmMessage' => $fcmMessage,
+            'fcmErrors' => $pushErrors,
             'test' => $test,
         ];
         $payload['meta'] = $meta;

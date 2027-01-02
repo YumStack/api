@@ -179,13 +179,27 @@ class SettingController extends Controller
     {
         $s = SystemSetting::getValue('fcm', []);
         if (!is_array($s)) $s = [];
+
+        $fcm = app(\App\Services\FcmService::class);
+        $cfg = $fcm->config();
+        $diagnostic = $fcm->diagnose($cfg);
+
+        $projectId = (string) ($s['projectId'] ?? $cfg['projectId'] ?? '');
+        $hasServerKey = !empty($s['serverKey']) || !empty($cfg['serverKey'] ?? '');
+        $hasServiceAccount = !empty($s['serviceAccountJson']) || !empty($cfg['serviceAccountPath'] ?? '');
+
         return response()->json([
-            'enabled' => (bool) ($s['enabled'] ?? false),
-            'projectId' => (string) ($s['projectId'] ?? env('FCM_PROJECT_ID', env('FIREBASE_PROJECT_ID', 'yeha-ride'))),
+            'enabled' => (bool) ($s['enabled'] ?? $cfg['enabled'] ?? false),
+            'projectId' => $projectId,
             'serverKey' => isset($s['serverKey']) && $s['serverKey'] !== '' ? '********' : '',
-            'hasServerKey' => !empty($s['serverKey']) || !empty(env('FCM_SERVER_KEY')),
+            'hasServerKey' => $hasServerKey,
             'serviceAccountJson' => isset($s['serviceAccountJson']) && $s['serviceAccountJson'] !== '' ? '[saved]' : '',
-            'hasServiceAccount' => !empty($s['serviceAccountJson']) || !empty(env('FIREBASE_CREDENTIALS')),
+            'hasServiceAccount' => $hasServiceAccount,
+            'configured' => (bool) ($diagnostic['configured'] ?? false),
+            'reason' => $diagnostic['reason'] ?? null,
+            'message' => $diagnostic['message'] ?? null,
+            'credentialsPathConfigured' => (bool) ($diagnostic['credentials_path_configured'] ?? false),
+            'credentialsFileExists' => (bool) ($diagnostic['credentials_file_exists'] ?? false),
             'updatedAt' => $s['updatedAt'] ?? null,
         ]);
     }
