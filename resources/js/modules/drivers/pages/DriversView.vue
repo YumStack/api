@@ -37,14 +37,17 @@ const loadingCarTypes = ref(false);
 // label shown here and mirrors it into the existing ride category for clients
 // that still expect economy/comfort/electric.
 const FARE_CAR_TYPE_TO_RIDE_CATEGORY = {
+  car_normal: 'economy',
+  car_standard: 'comfort',
+  car_comfort: 'comfort',
   yeha_normal: 'economy',
   yeha_standard: 'comfort',
   yeha_comfort: 'comfort',
 };
 const FALLBACK_CAR_TYPES = [
-  { value: 'economy', label: 'Yeha Economy', rideCategory: 'economy' },
-  { value: 'comfort', label: 'Yeha Comfort', rideCategory: 'comfort' },
-  { value: 'electric', label: 'Yeha Electric', rideCategory: 'electric' },
+  { value: 'car_normal', label: 'Economy', rideCategory: 'economy' },
+  { value: 'car_standard', label: 'Standard', rideCategory: 'comfort' },
+  { value: 'car_comfort', label: 'Comfort', rideCategory: 'comfort' },
 ];
 const rejectionReason = ref('');
 const correctionNote = ref('');
@@ -395,50 +398,60 @@ async function handleCreateDriver() {
     toastStore.push({ title: 'Missing document', description: `${label} is required.`, variant: 'warning' }); return;
   }
 
-  const created = await driverService.create(tenantStore.activeCompanyId, {
-    firstName: newDriver.value.firstName.trim(),
-    lastName: newDriver.value.lastName.trim(),
-    phone,
-    email: newDriver.value.email.trim(),
-    city: newDriver.value.city.trim(),
-    vehicleBrand: newDriver.value.vehicleBrand.trim(),
-    vehicleModel: newDriver.value.vehicleModel.trim(),
-    vehicleYear: newDriver.value.vehicleYear,
-    vehicleModelYear: newDriver.value.vehicleYear,
-    vehicleColor: newDriver.value.vehicleColor.trim() || 'N/A',
-    plateNumber: plate,
-    drivingLicenseNumber: newDriver.value.drivingLicenseNumber.trim(),
-    vehicleType: newDriver.value.vehicleType,
-    serviceTypes: newDriver.value.serviceTypes,
-    password: pwd,
-    availability: 'offline',
-    verificationStatus: 'pending',
-    location: { lat: 13.4967, lng: 39.4753, address: newDriver.value.city.trim() || 'Mekelle' },
-    profileImage: newDriver.value.profileImage,
-    carImage: newDriver.value.carImage,
-    driverLicenseImage: newDriver.value.driverLicenseImage,
-    libreImage: newDriver.value.libreImage,
-    insuranceImage: newDriver.value.insuranceImage,
-    nationalIdFrontImage: newDriver.value.nationalIdFrontImage,
-    nationalIdBackImage: newDriver.value.nationalIdBackImage,
-    documents: [
-      { id: doc_, type: 'driving_license', documentNumber: newDriver.value.drivingLicenseNumber.trim() || 'PENDING', expiresAt: '2029-01-01', status: 'pending' },
-    ],
-  });
+  try {
+    const created = await driverService.create(tenantStore.activeCompanyId, {
+      firstName: newDriver.value.firstName.trim(),
+      lastName: newDriver.value.lastName.trim(),
+      phone,
+      email: newDriver.value.email.trim(),
+      city: newDriver.value.city.trim(),
+      vehicleBrand: newDriver.value.vehicleBrand.trim(),
+      vehicleModel: newDriver.value.vehicleModel.trim(),
+      vehicleYear: newDriver.value.vehicleYear,
+      vehicleModelYear: newDriver.value.vehicleYear,
+      vehicleColor: newDriver.value.vehicleColor.trim() || 'N/A',
+      plateNumber: plate,
+      drivingLicenseNumber: newDriver.value.drivingLicenseNumber.trim(),
+      vehicleType: newDriver.value.vehicleType,
+      serviceTypes: newDriver.value.serviceTypes,
+      password: pwd,
+      availability: 'offline',
+      verificationStatus: 'pending',
+      location: { lat: 13.4967, lng: 39.4753, address: newDriver.value.city.trim() || 'Mekelle' },
+      profileImage: newDriver.value.profileImage,
+      carImage: newDriver.value.carImage,
+      driverLicenseImage: newDriver.value.driverLicenseImage,
+      libreImage: newDriver.value.libreImage,
+      insuranceImage: newDriver.value.insuranceImage,
+      nationalIdFrontImage: newDriver.value.nationalIdFrontImage,
+      nationalIdBackImage: newDriver.value.nationalIdBackImage,
+      documents: [
+        { id: 'doc_' + Date.now(), type: 'driving_license', documentNumber: newDriver.value.drivingLicenseNumber.trim() || 'PENDING', expiresAt: '2029-01-01', status: 'pending' },
+      ],
+    });
 
-  drivers.value.unshift(created);
-  createOpen.value = false;
-  phoneError.value = '';
-  plateError.value = '';
-  passwordError.value = '';
-  newDriver.value = {
-    firstName: '', lastName: '', phone: '+251', email: '', city: 'Mekelle',
-    vehicleBrand: '', vehicleModel: '', vehicleYear: String(new Date().getFullYear() + 1), vehicleColor: '',
-    plateNumber: 'TG-', vehicleType: 'sedan', drivingLicenseNumber: '',
-    serviceTypes: ['ride'], password: '', confirmPassword: '',
-    profileImage: null, carImage: null, driverLicenseImage: null, libreImage: null, insuranceImage: null, nationalIdFrontImage: null, nationalIdBackImage: null,
-  };
-  toastStore.push({ title: created.name, description: t('drivers.registerDriver'), variant: 'success' });
+    drivers.value.unshift(created);
+    createOpen.value = false;
+    phoneError.value = '';
+    plateError.value = '';
+    passwordError.value = '';
+    newDriver.value = {
+      firstName: '', lastName: '', phone: '+251', email: '', city: 'Mekelle',
+      vehicleBrand: '', vehicleModel: '', vehicleYear: String(new Date().getFullYear() + 1), vehicleColor: '',
+      plateNumber: 'TG-', vehicleType: 'sedan', drivingLicenseNumber: '',
+      serviceTypes: ['ride'], password: '', confirmPassword: '',
+      profileImage: null, carImage: null, driverLicenseImage: null, libreImage: null, insuranceImage: null, nationalIdFrontImage: null, nationalIdBackImage: null,
+    };
+    toastStore.push({ title: created.name, description: t('drivers.registerDriver'), variant: 'success' });
+  } catch (e) {
+    const errors = e?.errors || e?.data?.errors || {};
+    const firstField = Object.values(errors).flat()[0];
+    toastStore.push({
+      title: 'Create failed',
+      description: (typeof firstField === 'string' ? firstField : null) || e?.message || e?.response?.data?.message || 'Please check the driver details.',
+      variant: 'error',
+    });
+  }
 }
 
 function openDriverDetails(driver) {
@@ -475,11 +488,13 @@ const carTypeOptions = computed(() => {
 async function loadCarTypes() {
   loadingCarTypes.value = true;
   try {
-    const list = await fareService.listAdmin();
-    carTypes.value = (Array.isArray(list) ? list : [])
+    const res = await fareService.listAdmin();
+    const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+    carTypes.value = list
       .filter((s) => !s.startTime && !s.endTime)
       .map((s) => ({ category: s.category, label: s.label || s.category }))
       .filter((s) => s.category);
+    syncApprovalCategory();
   } catch (_) {
     carTypes.value = [];
   } finally {
@@ -491,18 +506,28 @@ function selectedCarTypeOption() {
   return carTypeOptions.value.find((o) => o.value === approvalCategory.value) || null;
 }
 
+function syncApprovalCategory(driver = selectedDriver.value) {
+  const options = carTypeOptions.value;
+  if (!options.length) return;
+  const byLabel = options.find((o) => o.label === driver?.approvedCarType);
+  const byRide = options.find((o) => o.rideCategory === driver?.approvedRideCategory);
+  const byCurrent = options.find((o) => o.value === approvalCategory.value);
+  approvalCategory.value = (byLabel || byRide || byCurrent || options[0]).value;
+}
+
 async function handleVerification(drv, status) {
   try {
     const payload = { verificationStatus: status };
     if (status === 'approved') {
       if (isRideDriver(drv)) {
-        const option = selectedCarTypeOption();
+        const option = selectedCarTypeOption() || carTypeOptions.value[0];
         if (!option) {
           toastStore.push({ title: 'Car type required', description: 'Select a car type from Fare & Commission Rules.', variant: 'warning' });
           return;
         }
+        approvalCategory.value = option.value;
         payload.approvedCarType = option.label;
-        payload.approvedRideCategory = option.rideCategory || approvalCategory.value;
+        payload.approvedRideCategory = option.rideCategory || 'economy';
       }
     }
     if (status === 'rejected') {
@@ -535,16 +560,17 @@ async function handleVerification(drv, status) {
           : `${updated.name} suspended.`;
     toastStore.push({ title: status === 'approved' ? 'Driver Approved' : 'Driver Updated', description: msg, variant: status === 'approved' ? 'success' : 'info' });
   } catch (e) {
-    toastStore.push({ title: 'Action failed', description: e?.response?.data?.message || e?.message || 'Please try again.', variant: 'error' });
+    const missing = e?.missing || e?.data?.missing;
+    const description = missing?.length
+      ? `${e?.message || 'Approval blocked'}: ${missing.join(', ')}`
+      : e?.message || e?.response?.data?.message || 'Please try again.';
+    toastStore.push({ title: 'Action failed', description, variant: 'error' });
   }
 }
 
 function startEdit(driver) {
   editing.value = true;
-  approvalCategory.value = carTypes.value.find((s) => (s.label || s.category) === driver.approvedCarType)?.category
-    || driver.approvedRideCategory
-    || carTypes.value[0]?.category
-    || 'yeha_normal';
+  syncApprovalCategory(driver);
   rejectionReason.value = '';
   correctionNote.value = driver.verificationNote || '';
   requestedDocs.value = Array.isArray(driver.requestedDocumentCategories) ? [...driver.requestedDocumentCategories] : [];
@@ -617,8 +643,7 @@ watch(() => tenantStore.activeCompanyId, async () => {
 
 watch(selectedDriver, (driver) => {
   if (!driver) return;
-  const match = carTypes.value.find((s) => (s.label || s.category) === driver.approvedCarType);
-  approvalCategory.value = match?.category || driver.approvedRideCategory || carTypes.value[0]?.category || 'yeha_normal';
+  syncApprovalCategory(driver);
   rejectionReason.value = driver.rejectionReason || '';
   correctionNote.value = driver.verificationNote || '';
   requestedDocs.value = Array.isArray(driver.requestedDocumentCategories) ? [...driver.requestedDocumentCategories] : [];

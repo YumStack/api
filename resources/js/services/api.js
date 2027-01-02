@@ -49,6 +49,8 @@ httpClient.interceptors.response.use(
       status,
       message: error.response?.data?.message || error.message || 'Network request failed',
       errors: error.response?.data?.errors,
+      missing: error.response?.data?.missing,
+      data: error.response?.data,
     };
     return Promise.reject(normalized);
   }
