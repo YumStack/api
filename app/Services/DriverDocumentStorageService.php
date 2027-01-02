@@ -740,16 +740,19 @@ class DriverDocumentStorageService
         if ($doc === null) {
             return null;
         }
-        // Use a stable canonical filename so pending/temp and promoted files
-        // both resolve through the same signed route.
-        $ext = $doc['mime'] === 'application/pdf' ? 'pdf' : $canonicalExt;
-        $filename = $base.'.'.$ext;
+        // Keep the signed path extensionless: nginx static-file location blocks
+        // match image/PDF extensions and would return their own 404 before PHP.
+        // Pending/temp and promoted files both resolve through this same base.
+        $params = ['driver' => $driver->id, 'filename' => $base];
+        if ($doc['mime'] === 'application/pdf') {
+            $params['format'] = 'pdf';
+        }
 
         try {
             return \Illuminate\Support\Facades\URL::temporarySignedRoute(
                 'driver.document.signed',
                 now()->addMinutes(30),
-                ['driver' => $driver->id, 'filename' => $filename],
+                $params,
             );
         } catch (Throwable $e) {
             Log::warning('Could not sign driver document URL: '.$e->getMessage());
@@ -771,6 +774,7 @@ class DriverDocumentStorageService
             }
             $entry = $metadata[$category] ?? null;
             $candidates = array_filter([
+                $base,
                 $base.'.'.$canonicalExt,
                 $base.'.jpg',
                 $base.'.webp',

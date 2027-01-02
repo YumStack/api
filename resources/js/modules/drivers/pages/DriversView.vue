@@ -453,7 +453,8 @@ function openPreview(url, title = 'Document') {
   imagePreview.value = url;
 }
 function isPdf(value) {
-  return /\.pdf(?:\?|$)/i.test(String(value || ''));
+  const url = String(value || '');
+  return /\.pdf(?:[?#]|$)/i.test(url) || /[?&]format=pdf(?:&|$)/i.test(url);
 }
 function driverServiceTypes(driver) {
   return Array.isArray(driver?.serviceTypes) ? driver.serviceTypes : [];
@@ -825,7 +826,7 @@ onBeforeUnmount(() => {
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Vehicle type</div><div class="mt-1 font-semibold">{{ selectedDriver.vehicleType || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">License No.</div><div class="mt-1 font-semibold">{{ selectedDriver.drivingLicenseNumber || '-' }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Service Types</div><div class="mt-1 font-semibold">{{ (selectedDriver.serviceTypes || []).join(', ') || '-' }}</div></div>
-          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Car type / ride type</div><div class="mt-1 font-semibold">{{ selectedDriver.approvedCarType || (selectedDriver.approvedRideCategory ? selectedDriver.approvedRideCategory.toUpperCase() : (isDeliveryOnly(selectedDriver) ? 'DELIVERY (motorcycle)' : '-')) }}</div></div>
+          <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Car type</div><div class="mt-1 font-semibold">{{ selectedDriver.approvedCarType || (selectedDriver.approvedRideCategory ? selectedDriver.approvedRideCategory.toUpperCase() : (isDeliveryOnly(selectedDriver) ? 'DELIVERY (motorcycle)' : '-')) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Trips</div><div class="mt-1 font-bold tabular-nums">{{ Number(selectedDriver.totalTrips || 0) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Total Distance (km)</div><div class="mt-1 font-bold tabular-nums">{{ Number(selectedDriver.totalDistanceKm || 0).toFixed(2) }}</div></div>
           <div><div class="text-xs text-neutral-600 dark:text-neutral-300">Driver Earnings</div><div class="mt-1 font-bold tabular-nums">{{ formatCurrency(Number(selectedDriver.driverEarnings || 0), tenantStore.branding.currency) }}</div></div>
@@ -883,7 +884,7 @@ onBeforeUnmount(() => {
         <div v-if="authStore.can('drivers', 'approve')" class="space-y-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
           <h4 class="font-bold text-neutral-950 dark:text-white">Approval decision</h4>
           <div v-if="isRideDriver(selectedDriver)" class="space-y-1">
-            <label class="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">Car type (required for ride approval)</label>
+            <label class="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">Car type</label>
             <select v-model="approvalCategory" class="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950">
               <option v-for="opt in carTypeOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
